@@ -3,6 +3,171 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { BOAT_CATALOG } from './config.js';
 
+function createFlatNormalTexture() {
+  const data = new Uint8Array([128, 128, 255, 255]);
+  const tex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createWakeFoamTexture() {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, size, size);
+
+  // Soft aerated radial ellipse with subtle turbulence
+  const g = ctx.createRadialGradient(size * 0.5, size * 0.5, size * 0.04, size * 0.5, size * 0.5, size * 0.48);
+  g.addColorStop(0.0, 'rgba(255,255,255,0.88)');
+  g.addColorStop(0.35, 'rgba(232,248,255,0.56)');
+  g.addColorStop(0.68, 'rgba(205,236,248,0.20)');
+  g.addColorStop(1.0, 'rgba(205,236,248,0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+
+  // Fine frothy bubbles & streaks
+  for (let i = 0; i < 160; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const r = Math.random() * size * 0.36;
+    const x = size * 0.5 + Math.cos(a) * r;
+    const y = size * 0.5 + Math.sin(a) * r;
+    const rad = 2 + Math.random() * 11;
+    const alpha = (1 - r / (size * 0.44)) * (0.08 + Math.random() * 0.16);
+    ctx.fillStyle = `rgba(255,255,255,${alpha.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(x, y, rad, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createWakeRibbonTexture() {
+  const w = 256;
+  const h = 256;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, w, h);
+
+  // Horizontal Kelvin V-arms + turbulent prop-wash down the center
+  for (let y = 0; y < h; y++) {
+    const v = y / h; // 0 = near stern, 1 = far behind
+    const armOffset = 0.08 + v * 0.34;
+    const imgData = ctx.createImageData(w, 1);
+    for (let x = 0; x < w; x++) {
+      const u = x / w; // 0..1 across wake
+      const dMid = Math.abs(u - 0.5);
+      // Center frothy prop-wash (tight & bright near stern)
+      const propWash = Math.exp(-Math.pow(dMid / (0.10 + v * 0.16), 2)) * (0.72 * (1 - v * 0.72));
+      // Twin bright Kelvin edge crests
+      const armL = Math.exp(-Math.pow((dMid - armOffset) / (0.045 + v * 0.032), 2)) * 0.88;
+      // Subtle foam noise ripple
+      const ripple = 0.78 + 0.22 * Math.sin(u * 52 + v * 19) * Math.cos(u * 29 - v * 33);
+      const a = Math.min(1, (propWash + armL) * ripple);
+      const idx = x * 4;
+      imgData.data[idx] = 240;
+      imgData.data[idx + 1] = 251;
+      imgData.data[idx + 2] = 255;
+      imgData.data[idx + 3] = Math.round(a * 255);
+    }
+    ctx.putImageData(imgData, 0, y);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.flipY = false; // v=0 (row 0) starts narrow & bright at the boat stern, fanning wider backward!
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+function createBeamConeTexture() {
+  const w = 64;
+  const h = 256;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+  const g = ctx.createLinearGradient(0, 0, 0, h);
+  g.addColorStop(0.0, 'rgba(255, 245, 205, 0.0)');
+  g.addColorStop(0.65, 'rgba(255, 245, 205, 0.22)');
+  g.addColorStop(0.92, 'rgba(255, 248, 220, 0.55)');
+  g.addColorStop(1.0, 'rgba(255, 250, 230, 0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createSoftCircleTexture(inner = 'rgba(255,255,255,1)', mid = 'rgba(255,255,255,0.45)') {
+  const s = 128;
+  const c = document.createElement('canvas');
+  c.width = s;
+  c.height = s;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(s / 2, s / 2, 1, s / 2, s / 2, s / 2);
+  g.addColorStop(0.0, inner);
+  g.addColorStop(0.32, mid);
+  g.addColorStop(1.0, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, s, s);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createWhirlpoolTexture() {
+  const s = 256;
+  const c = document.createElement('canvas');
+  c.width = s;
+  c.height = s;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, s, s);
+  const cx = s / 2;
+  const cy = s / 2;
+
+  // Deep swirling center
+  const bg = ctx.createRadialGradient(cx, cy, 4, cx, cy, s * 0.48);
+  bg.addColorStop(0.0, 'rgba(2, 18, 32, 0.90)');
+  bg.addColorStop(0.28, 'rgba(6, 48, 72, 0.65)');
+  bg.addColorStop(0.75, 'rgba(18, 108, 134, 0.22)');
+  bg.addColorStop(1.0, 'rgba(18, 108, 134, 0.0)');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, s, s);
+
+  // Spiral foam arms
+  for (let arm = 0; arm < 5; arm++) {
+    const startAng = (arm / 5) * Math.PI * 2;
+    ctx.beginPath();
+    for (let i = 0; i <= 70; i++) {
+      const t = i / 70;
+      const r = s * (0.08 + t * 0.39);
+      const a = startAng + t * 4.2;
+      const x = cx + Math.cos(a) * r;
+      const y = cy + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = `rgba(218, 246, 255, ${(0.52 - arm * 0.04).toFixed(2)})`;
+    ctx.lineWidth = 5.5;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 export class AssetLibrary {
   constructor() {
     this.gltfLoader = new GLTFLoader();
@@ -12,10 +177,19 @@ export class AssetLibrary {
     this.animations = new Map();
     this.textures = new Map();
     this.hdris = new Map();
+
+    // Generate crisp procedural FX textures immediately (guaranteed offline, zero load failure!)
+    this.textures.set('flat_normal', createFlatNormalTexture());
+    this.textures.set('wake_foam', createWakeFoamTexture());
+    this.textures.set('wake_ribbon', createWakeRibbonTexture());
+    this.textures.set('spray_drop', createSoftCircleTexture('rgba(248,253,255,0.95)', 'rgba(218,242,252,0.48)'));
+    this.textures.set('glow_soft', createSoftCircleTexture('rgba(255,255,255,1.0)', 'rgba(255,255,255,0.42)'));
+    this.textures.set('whirlpool_tex', createWhirlpoolTexture());
+    this.textures.set('beam_cone', createBeamConeTexture());
   }
 
   async loadAll(onProgress = () => {}) {
-    // Load hero Mint realistic GLBs for boats/landmarks + lightweight Quaternius CC0 GLBs for instanced nature/rocks/pickups
+    // Load hero realistic GLBs + full Quaternius CC0 variety pack (including pine1, palm1, rock3, rock_moss2!)
     const glbList = [
       ...BOAT_CATALOG.map((b) => [`boat_${b.id}`, b.model]),
       ['boat_tugboat', './assets/models/boats/tugboat.glb'],
@@ -27,11 +201,15 @@ export class AssetLibrary {
       ['world_dock_pier', './assets/models/world/dock_pier.glb'],
       ['world_stilt_house', './assets/models/world/stilt_house.glb'],
       ['nature_pine', './assets/models/nature/q_pine2.glb'],
+      ['nature_pine1', './assets/models/nature/q_pine1.glb'],
       ['nature_palm', './assets/models/nature/q_palm2.glb'],
+      ['nature_palm1', './assets/models/nature/q_palm1.glb'],
       ['nature_willow', './assets/models/nature/q_willow1.glb'],
       ['nature_bush', './assets/models/nature/q_bush1.glb'],
       ['nature_mossy_boulder', './assets/models/nature/q_rock_moss1.glb'],
+      ['nature_mossy_boulder2', './assets/models/nature/q_rock_moss2.glb'],
       ['nature_limestone_boulder', './assets/models/nature/q_rock1.glb'],
+      ['nature_limestone_boulder2', './assets/models/nature/q_rock3.glb'],
       ['nature_lilypad', './assets/models/nature/lilypad.glb'],
       ['nature_log', './assets/models/nature/wood_log.glb'],
       ['prop_fuel', './assets/models/props/q_gascan.glb'],
@@ -47,7 +225,7 @@ export class AssetLibrary {
       ['grass_nor', './assets/textures/grass_rock_nor.jpg', true, false],
     ];
 
-    const total = glbList.length + texList.length + 1; // +1 initial day HDRI
+    const total = glbList.length + texList.length + 1;
     let done = 0;
     const tick = (label) => {
       done += 1;
@@ -64,7 +242,7 @@ export class AssetLibrary {
               t.wrapT = THREE.RepeatWrapping;
             }
             if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-            t.anisotropy = 2;
+            t.anisotropy = 4;
             this.textures.set(key, t);
             tick(key);
             resolve();
@@ -72,6 +250,9 @@ export class AssetLibrary {
           undefined,
           () => {
             console.warn('Texture failed:', url);
+            if (key === 'waternormals') {
+              this.textures.set('waternormals', this.textures.get('flat_normal'));
+            }
             tick(key);
             resolve();
           }
@@ -84,7 +265,12 @@ export class AssetLibrary {
           url,
           (gltf) => {
             const root = gltf.scene;
-            const heroShadow = key.startsWith('boat_') || key === 'world_boathouse' || key === 'world_stone_bridge' || key === 'world_suspension_bridge' || key === 'world_lighthouse';
+            const heroShadow =
+              key.startsWith('boat_') ||
+              key === 'world_boathouse' ||
+              key === 'world_stone_bridge' ||
+              key === 'world_suspension_bridge' ||
+              key === 'world_lighthouse';
             root.traverse((obj) => {
               if (obj.isMesh) {
                 obj.castShadow = heroShadow;
@@ -92,9 +278,10 @@ export class AssetLibrary {
                 const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
                 mats.forEach((m) => {
                   if (m && m.isMeshStandardMaterial) {
-                    m.envMapIntensity = key.startsWith('boat_') ? 1.15 : 0.72;
+                    m.envMapIntensity = key.startsWith('boat_') ? 1.25 : 0.78;
                     if (key.startsWith('boat_')) {
-                      m.roughness = Math.min(m.roughness ?? 0.5, 0.52);
+                      m.roughness = Math.min(m.roughness ?? 0.45, 0.46);
+                      m.metalness = Math.max(m.metalness ?? 0.1, 0.12);
                     }
                   }
                 });

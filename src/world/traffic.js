@@ -137,6 +137,7 @@ export function buildTrafficAndRivals(scene, river, assets) {
         tr.yaw = targetYaw;
         const wh = evaluateRiverWave(tr.x, tr.z, time, f.rapids, waveScale);
         tr.mesh.position.set(tr.x, tr.draft + wh, tr.z);
+        tr.mesh.rotation.order = 'YXZ';
         tr.mesh.rotation.set(
           Math.sin(time * 1.4 + tr.phase) * 0.035,
           tr.yaw,
@@ -151,6 +152,7 @@ export function buildTrafficAndRivals(scene, river, assets) {
         tr.yaw = Math.atan2(f.tx, f.tz);
         const wh = evaluateRiverWave(tr.x, tr.z, time, f.rapids, waveScale);
         tr.mesh.position.set(tr.x, tr.draft + wh, tr.z);
+        tr.mesh.rotation.order = 'YXZ';
         tr.mesh.rotation.set(
           Math.sin(time * 2.2 + tr.baseT * 10) * 0.05,
           tr.yaw,
@@ -186,6 +188,7 @@ export function buildTrafficAndRivals(scene, river, assets) {
         rv.yaw = Math.atan2(f.tx, f.tz);
         const wh = evaluateRiverWave(rv.x, rv.z, time, f.rapids, waveScale);
         rv.mesh.position.set(rv.x, rv.draft + wh, rv.z);
+        rv.mesh.rotation.order = 'YXZ';
         rv.mesh.rotation.set(-0.045, rv.yaw, (rv.targetLat - rv.lat) * -0.025);
       }
     }

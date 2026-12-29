@@ -10,10 +10,16 @@ function makeSeededRand(seedInit = 20261229) {
 }
 
 /**
- * Multi-primitive InstancedMesh builder so Quaternius multi-material GLBs
- * (trunks + leaves + coconuts, mossy boulders) render completely with minimal draw calls.
+ * Multi-primitive InstancedMesh builder supporting normalizeBy = 'height' | 'diameter',
+ * non-uniform Y squash (for grounded river boulders), and subtle per-instance tinting!
  */
-function buildInstancedGroupFromModel(assets, key, transforms, targetHeight, castShadow = false) {
+function buildInstancedGroupFromModel(
+  assets,
+  key,
+  transforms,
+  targetSize,
+  { castShadow = false, normalizeBy = 'height', yRatio = 1.0, tintRange = null } = {}
+) {
   const src = assets.models.get(key);
   if (!src || transforms.length === 0) return null;
 
@@ -27,21 +33,23 @@ function buildInstancedGroupFromModel(assets, key, transforms, targetHeight, cas
   const box = new THREE.Box3().setFromObject(src);
   const sz = box.getSize(new THREE.Vector3());
   const center = box.getCenter(new THREE.Vector3());
-  const baseScale = targetHeight / Math.max(0.001, sz.y);
+  const refDim = normalizeBy === 'diameter' ? Math.max(sz.x, sz.z, 0.001) : Math.max(sz.y, 0.001);
+  const baseScale = targetSize / refDim;
 
   const grp = new THREE.Group();
   const dummy = new THREE.Object3D();
+  const col = new THREE.Color();
 
   for (const m of meshes) {
     const geo = m.geometry.clone();
     geo.applyMatrix4(m.matrixWorld);
     geo.translate(-center.x, -box.min.y, -center.z);
-    geo.scale(baseScale, baseScale, baseScale);
+    geo.scale(baseScale, baseScale * yRatio, baseScale);
 
     const mat = Array.isArray(m.material) ? m.material[0].clone() : m.material.clone();
     if (mat.isMeshStandardMaterial) {
-      mat.envMapIntensity = 0.6;
-      mat.roughness = Math.max(0.65, mat.roughness ?? 0.8);
+      mat.envMapIntensity = 0.65;
+      mat.roughness = Math.max(0.62, mat.roughness ?? 0.8);
     }
 
     const inst = new THREE.InstancedMesh(geo, mat, transforms.length);
@@ -51,21 +59,26 @@ function buildInstancedGroupFromModel(assets, key, transforms, targetHeight, cas
     transforms.forEach((tr, i) => {
       dummy.position.set(tr.x, tr.y, tr.z);
       dummy.rotation.set(tr.tiltX || 0, tr.rotY || 0, tr.tiltZ || 0);
-      dummy.scale.setScalar(tr.scale || 1);
+      const sx = tr.sx ?? tr.scale ?? 1;
+      const sy = tr.sy ?? tr.scale ?? 1;
+      const szS = tr.sz ?? tr.scale ?? 1;
+      dummy.scale.set(sx, sy, szS);
       dummy.updateMatrix();
       inst.setMatrixAt(i, dummy.matrix);
+      if (tintRange && tr.tint !== undefined) {
+        col.setRGB(tr.tint, tr.tint * 1.02, tr.tint * 0.96);
+        inst.setColorAt(i, col);
+      }
     });
     inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
     grp.add(inst);
   }
 
   return grp;
 }
 
-/**
- * Crisp lightweight marine navigation spar buoy (~260 tris vs 19,350 tris!).
- */
-function buildMarineBuoy(isFinish = false) {
+function buildMarineBuoy(isFinish = false, glowTex = null) {
   const g = new THREE.Group();
   const col = isFinish ? 0xf59e0b : 0xdc2626;
   const base = new THREE.Mesh(
@@ -89,12 +102,29 @@ function buildMarineBuoy(isFinish = false) {
   mast.position.y = 2.65;
   g.add(mast);
 
+  const lampColor = isFinish ? 0xfef08a : 0x38bdf8;
   const lamp = new THREE.Mesh(
     new THREE.SphereGeometry(0.32, 8, 8),
-    new THREE.MeshBasicMaterial({ color: isFinish ? 0xfef08a : 0x38bdf8 })
+    new THREE.MeshBasicMaterial({ color: lampColor })
   );
   lamp.position.y = 4.45;
   g.add(lamp);
+
+  if (glowTex) {
+    const sp = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: glowTex,
+        color: lampColor,
+        transparent: true,
+        opacity: 0.65,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    sp.position.y = 4.45;
+    sp.scale.setScalar(2.4);
+    g.add(sp);
+  }
 
   return g;
 }
@@ -108,7 +138,7 @@ function buildPickupMesh(type, assets) {
     const g = new THREE.Group();
     const coin = new THREE.Mesh(
       new THREE.CylinderGeometry(1.05, 1.05, 0.26, 16).rotateX(Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.85, roughness: 0.22, emissive: 0x78350f, emissiveIntensity: 0.28 })
+      new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.85, roughness: 0.22, emissive: 0x78350f, emissiveIntensity: 0.32 })
     );
     const rim = new THREE.Mesh(
       new THREE.TorusGeometry(0.72, 0.08, 6, 14),
@@ -137,7 +167,6 @@ function buildPickupMesh(type, assets) {
     g.add(ring);
     return g;
   }
-  // Supply bonus crate
   const crate = new THREE.Group();
   const box = new THREE.Mesh(
     new THREE.BoxGeometry(1.8, 1.6, 1.8),
@@ -145,7 +174,7 @@ function buildPickupMesh(type, assets) {
   );
   const frame = new THREE.Mesh(
     new THREE.BoxGeometry(1.9, 0.22, 1.9),
-    new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0369a1, emissiveIntensity: 0.45 })
+    new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0369a1, emissiveIntensity: 0.48 })
   );
   crate.add(box, frame);
   return crate;
@@ -157,8 +186,13 @@ export function buildLandmarksAndProps(scene, river, assets) {
   group.name = 'RiverLandmarks';
   scene.add(group);
 
+  const glowTex = assets.textures.get('glow_soft');
+  const whirlTex = assets.textures.get('whirlpool_tex');
+  const foamTex = assets.textures.get('wake_foam');
+
   const lanternMats = [];
   const lanternLights = [];
+  const lanternSprites = [];
   const animatedBuoys = [];
   const foamRings = [];
   const whirlpoolMeshes = [];
@@ -192,7 +226,7 @@ export function buildLandmarksAndProps(scene, river, assets) {
     pier.rotation.y = Math.atan2(-pf.rx * side, -pf.rz * side);
     group.add(pier);
 
-    const lamp = _createLanternPost(lanternMats, lanternLights, side === -1);
+    const lamp = _createLanternPost(lanternMats, lanternLights, lanternSprites, glowTex, side === -1);
     lamp.position.set(px - pf.rx * side * 3.8, 3.1, pz - pf.rz * side * 3.8);
     group.add(lamp);
   });
@@ -202,7 +236,7 @@ export function buildLandmarksAndProps(scene, river, assets) {
   const stoneSpan = sbF.halfWidth * 2.55;
   const stoneBridge = assets.cloneNormalized('world_stone_bridge', { width: stoneSpan, bottomAtZero: false });
   if (stoneBridge) {
-    stoneBridge.position.set(sbF.x, 2.6, sbF.z);
+    stoneBridge.position.set(sbF.x, 3.0, sbF.z);
     stoneBridge.rotation.y = Math.atan2(sbF.tx, sbF.tz);
     group.add(stoneBridge);
   }
@@ -212,7 +246,7 @@ export function buildLandmarksAndProps(scene, river, assets) {
   const suspSpan = rbF.halfWidth * 2.95;
   const suspBridge = assets.cloneNormalized('world_suspension_bridge', { width: suspSpan, bottomAtZero: false });
   if (suspBridge) {
-    suspBridge.position.set(rbF.x, 12.2, rbF.z);
+    suspBridge.position.set(rbF.x, 12.6, rbF.z);
     suspBridge.rotation.y = Math.atan2(rbF.tx, rbF.tz);
     group.add(suspBridge);
 
@@ -221,13 +255,22 @@ export function buildLandmarksAndProps(scene, river, assets) {
       const bz = rbF.z + rbF.rz * frac * suspSpan;
       const bulbMat = new THREE.MeshBasicMaterial({ color: 0xff3b30 });
       const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.95, 8, 8), bulbMat);
-      bulb.position.set(bx, 37.5, bz);
+      bulb.position.set(bx, 38.0, bz);
       group.add(bulb);
       lanternMats.push(bulbMat);
+      if (glowTex) {
+        const sp = new THREE.Sprite(
+          new THREE.SpriteMaterial({ map: glowTex, color: 0xff453a, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false })
+        );
+        sp.position.set(bx, 38.0, bz);
+        sp.scale.setScalar(8.5);
+        group.add(sp);
+        lanternSprites.push(sp);
+      }
     });
   }
 
-  // --- 4. Stilt River Village (6 hero GLB houses along banks!) ---
+  // --- 4. Stilt River Village ---
   for (let i = 0; i < 6; i++) {
     const vt = 0.40 + i * 0.021;
     const vf = river.getSampleAt(vt);
@@ -282,133 +325,195 @@ export function buildLandmarksAndProps(scene, river, assets) {
   cone2.rotation.y = Math.PI;
   lighthouseBeam.add(cone1, cone2);
   lighthouseBeam.add(new THREE.Mesh(new THREE.SphereGeometry(2.1, 10, 10), new THREE.MeshBasicMaterial({ color: 0xfff4cf })));
+  if (glowTex) {
+    const lhGlow = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: glowTex, color: 0xfff3c4, transparent: true, opacity: 0.78, blending: THREE.AdditiveBlending, depthWrite: false })
+    );
+    lhGlow.scale.setScalar(18);
+    lighthouseBeam.add(lhGlow);
+  }
   group.add(lighthouseBeam);
   lighthouseBeam.userData.beamMat = beamMat;
 
-  // --- 6. Lightweight River Boulders (Instanced/Cloned Quaternius 70-tri rocks!) ---
-  const mossyTr = [];
-  const limeTr = [];
+  // --- 6. Grounded Wide River Boulders (normalized by diameter, NOT monolith pillars!) ---
+  const rockBuckets = { mossy1: [], mossy2: [], lime1: [], lime2: [] };
   river.boulders.forEach((b) => {
-    const tr = { x: b.x, y: -0.35, z: b.z, rotY: b.rotY, scale: b.scale * 0.42 };
-    if (b.variant === 'mossy') mossyTr.push(tr);
-    else limeTr.push(tr);
+    const s = (b.radius * 2.05) / 4.2; // base target diameter = 4.2m
+    const tr = {
+      x: b.x,
+      y: -0.65,
+      z: b.z,
+      rotY: b.rotY,
+      sx: s * (0.94 + rand() * 0.18),
+      sy: s * (0.58 + rand() * 0.24), // low natural river boulder silhouette!
+      sz: s * (0.94 + rand() * 0.18),
+      tint: 0.88 + rand() * 0.2,
+    };
+    (rockBuckets[b.variant] || rockBuckets.mossy1).push(tr);
 
-    const collarGeo = new THREE.RingGeometry(b.radius * 0.85, b.radius * 1.48, 16);
+    // Soft feathered foam collar wrapping the rock base
+    const collarGeo = new THREE.PlaneGeometry(b.radius * 3.8, b.radius * 3.8);
     collarGeo.rotateX(-Math.PI / 2);
     const collarMat = new THREE.MeshBasicMaterial({
-      color: 0xeffbff,
+      map: foamTex || null,
+      color: 0xf0fbff,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.45,
       depthWrite: false,
     });
     const collar = new THREE.Mesh(collarGeo, collarMat);
-    collar.position.set(b.x, 0.18, b.z);
+    collar.position.set(b.x, 0.22, b.z);
     group.add(collar);
-    foamRings.push({ mesh: collar, x: b.x, z: b.z, baseScale: 1.0, phase: rand() * Math.PI * 2 });
+    foamRings.push({ mesh: collar, phase: rand() * Math.PI * 2 });
   });
-  const mossyInst = buildInstancedGroupFromModel(assets, 'nature_mossy_boulder', mossyTr, 4.6, false);
-  const limeInst = buildInstancedGroupFromModel(assets, 'nature_limestone_boulder', limeTr, 4.6, false);
-  if (mossyInst) group.add(mossyInst);
-  if (limeInst) group.add(limeInst);
 
-  // --- 7. Lush Multi-Primitive Biome Flora (Quaternius CC0 low-poly InstancedMesh!) ---
+  const rockMap = [
+    ['nature_mossy_boulder', rockBuckets.mossy1],
+    ['nature_mossy_boulder2', rockBuckets.mossy2],
+    ['nature_limestone_boulder', rockBuckets.lime1],
+    ['nature_limestone_boulder2', rockBuckets.lime2],
+  ];
+  rockMap.forEach(([key, arr]) => {
+    const inst = buildInstancedGroupFromModel(assets, key, arr, 4.2, {
+      normalizeBy: 'diameter',
+      yRatio: 0.72,
+      tintRange: true,
+    });
+    if (inst) group.add(inst);
+  });
+
+  // --- 7. Lush Multi-Variant Slope-Aware Biome Flora ---
   const pineTr = [];
+  const pine1Tr = [];
   const palmTr = [];
+  const palm1Tr = [];
   const willowTr = [];
   const bushTr = [];
   const lilyTr = [];
 
-  for (let i = 0; i < 165; i++) {
+  for (let i = 0; i < 290; i++) {
     const t = 0.015 + rand() * 0.965;
     const f = river.getSampleAt(t);
     const side = rand() > 0.5 ? 1 : -1;
-    const dist = f.halfWidth + 7 + Math.pow(rand(), 1.25) * 78;
+    const dist = f.halfWidth + 5.5 + Math.pow(rand(), 1.2) * 74;
     const x = f.x + f.rx * side * dist;
     const z = f.z + f.rz * side * dist;
-    if (Math.abs(t - river.landmarks.stoneBridgeT) < 0.015 && dist < f.halfWidth + 24) continue;
-    if (Math.abs(t - river.landmarks.suspensionBridgeT) < 0.018 && dist < f.halfWidth + 30) continue;
+
+    if (Math.abs(t - river.landmarks.stoneBridgeT) < 0.016 && dist < f.halfWidth + 24) continue;
+    if (Math.abs(t - river.landmarks.suspensionBridgeT) < 0.02 && dist < f.halfWidth + 32) continue;
     if (Math.abs(t - river.landmarks.startT) < 0.025 && dist < f.halfWidth + 16 && side === -1) continue;
 
-    const y = river.getTerrainHeight(x, z) - 0.6;
-    const scale = 0.78 + rand() * 0.65;
-    const tr = { x, y, z, rotY: rand() * Math.PI * 2, scale, tiltX: (rand() - 0.5) * 0.05, tiltZ: (rand() - 0.5) * 0.05 };
+    const h = river.getTerrainHeight(x, z);
+    const slope = river.getTerrainSlope(x, z);
+    // Prevent trees from floating/tilting awkwardly on sheer cliff faces!
+    if (h < 0.8 || h > 36 || slope > 0.78) continue;
+
+    const scale = 0.76 + rand() * 0.68;
+    const tr = {
+      x,
+      y: h - 1.35, // embed base firmly into sloped ground
+      z,
+      rotY: rand() * Math.PI * 2,
+      scale,
+      tiltX: (rand() - 0.5) * 0.04,
+      tiltZ: (rand() - 0.5) * 0.04,
+      tint: 0.84 + rand() * 0.28,
+    };
 
     if (f.biome === 0) {
-      if (rand() < 0.76) pineTr.push(tr);
-      else willowTr.push(tr);
+      if (slope < 0.45 && rand() < 0.16) willowTr.push(tr);
+      else if (rand() < 0.52) pineTr.push(tr);
+      else pine1Tr.push(tr);
     } else if (f.biome === 1) {
-      if (rand() < 0.45) willowTr.push(tr);
-      else if (rand() < 0.78) pineTr.push(tr);
-      else palmTr.push(tr);
+      if (slope < 0.42 && rand() < 0.34) willowTr.push(tr);
+      else if (rand() < 0.42) palmTr.push(tr);
+      else if (rand() < 0.72) pine1Tr.push(tr);
+      else pineTr.push(tr);
     } else {
-      if (rand() < 0.76) palmTr.push(tr);
+      if (rand() < 0.42) palmTr.push(tr);
+      else if (rand() < 0.82) palm1Tr.push(tr);
       else willowTr.push(tr);
     }
   }
 
-  for (let i = 0; i < 75; i++) {
+  // Keep bushes clustered low & grounded along gentle shorelines only
+  for (let i = 0; i < 80; i++) {
     const t = 0.02 + rand() * 0.95;
     const f = river.getSampleAt(t);
     const side = rand() > 0.5 ? 1 : -1;
-    const dist = f.halfWidth + 3.5 + rand() * 16;
+    const dist = f.halfWidth + 4.5 + rand() * 14;
     const x = f.x + f.rx * side * dist;
     const z = f.z + f.rz * side * dist;
-    bushTr.push({ x, y: river.getTerrainHeight(x, z) - 0.3, z, rotY: rand() * Math.PI * 2, scale: 0.75 + rand() * 0.7 });
+    const h = river.getTerrainHeight(x, z);
+    const slope = river.getTerrainSlope(x, z);
+    if (h < 1.0 || slope > 0.65) continue;
+    const s = 0.68 + rand() * 0.45;
+    bushTr.push({
+      x,
+      y: h - 0.65,
+      z,
+      rotY: rand() * Math.PI * 2,
+      sx: s * (1.05 + rand() * 0.35),
+      sy: s * 0.68,
+      sz: s * (1.05 + rand() * 0.35),
+      tint: 0.80 + rand() * 0.28,
+    });
   }
 
-  const pineInst = buildInstancedGroupFromModel(assets, 'nature_pine', pineTr, 17.5, false);
-  const palmInst = buildInstancedGroupFromModel(assets, 'nature_palm', palmTr, 16.5, false);
-  const willowInst = buildInstancedGroupFromModel(assets, 'nature_willow', willowTr, 13.5, false);
-  const bushInst = buildInstancedGroupFromModel(assets, 'nature_bush', bushTr, 2.8, false);
-  if (pineInst) group.add(pineInst);
-  if (palmInst) group.add(palmInst);
-  if (willowInst) group.add(willowInst);
-  if (bushInst) group.add(bushInst);
+  const floraDefs = [
+    ['nature_pine', pineTr, 17.5],
+    ['nature_pine1', pine1Tr, 16.0],
+    ['nature_palm', palmTr, 16.5],
+    ['nature_palm1', palm1Tr, 18.0],
+    ['nature_willow', willowTr, 13.0],
+    ['nature_bush', bushTr, 2.5],
+  ];
+  floraDefs.forEach(([key, arr, ht]) => {
+    const inst = buildInstancedGroupFromModel(assets, key, arr, ht, { tintRange: true });
+    if (inst) group.add(inst);
+  });
 
-  for (let i = 0; i < 55; i++) {
+  // Lilypads along calm banks
+  for (let i = 0; i < 65; i++) {
     const t = 0.03 + rand() * 0.90;
     const f = river.getSampleAt(t);
-    if (f.rapids > 0.52) continue;
+    if (f.rapids > 0.48) continue;
     const side = rand() > 0.5 ? 1 : -1;
     const lat = side * (0.76 + rand() * 0.16) * f.halfWidth;
     lilyTr.push({
       x: f.x + f.rx * lat,
-      y: 0.14,
+      y: 0.16,
       z: f.z + f.rz * lat,
       rotY: rand() * Math.PI * 2,
-      scale: 0.8 + rand() * 0.65,
+      scale: 0.82 + rand() * 0.65,
     });
   }
-  const lilyInst = buildInstancedGroupFromModel(assets, 'nature_lilypad', lilyTr, 0.35, false);
+  const lilyInst = buildInstancedGroupFromModel(assets, 'nature_lilypad', lilyTr, 0.35);
   if (lilyInst) group.add(lilyInst);
 
-  // --- 8. Whirlpool Vortex Rings ---
+  // --- 8. Swirling Foam Whirlpools ---
   river.whirlpools.forEach((w) => {
     const wg = new THREE.Group();
-    wg.position.set(w.x, 0.22, w.z);
-    for (let ring = 0; ring < 3; ring++) {
-      const rIn = w.radius * (0.22 + ring * 0.25);
-      const rOut = rIn + w.radius * 0.16;
-      const geo = new THREE.RingGeometry(rIn, rOut, 24, 1, 0, Math.PI * 1.45);
-      geo.rotateX(-Math.PI / 2);
-      const mat = new THREE.MeshBasicMaterial({
-        color: ring === 0 ? 0x7dd3fc : 0xeffaff,
-        transparent: true,
-        opacity: 0.58 - ring * 0.13,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      });
-      const m = new THREE.Mesh(geo, mat);
-      m.rotation.y = ring * 2.1;
-      m.position.y = (ring - 1) * 0.05;
-      wg.add(m);
+    wg.position.set(w.x, 0.26, w.z);
+    if (whirlTex) {
+      const plane = new THREE.Mesh(
+        new THREE.PlaneGeometry(w.radius * 2.15, w.radius * 2.15).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({
+          map: whirlTex,
+          transparent: true,
+          opacity: 0.85,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        })
+      );
+      wg.add(plane);
+    } else {
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(w.radius * 0.25, w.radius * 0.95, 24).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide })
+      );
+      wg.add(ring);
     }
-    const core = new THREE.Mesh(
-      new THREE.CircleGeometry(w.radius * 0.22, 16).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: 0x051f33, transparent: true, opacity: 0.78, depthWrite: false })
-    );
-    core.position.y = -0.02;
-    wg.add(core);
     group.add(wg);
     whirlpoolMeshes.push({ group: wg, data: w });
   });
@@ -421,47 +526,66 @@ export function buildLandmarksAndProps(scene, river, assets) {
     group.add(rg);
   });
 
-  // --- 10. 16 Buoy-Framed Checkpoint Gates ---
+  // --- 10. 16 Buoy-Framed Checkpoint Gates (CLEAR Center Sightline — Twin Side Beacons!) ---
   river.gates.forEach((g) => {
     const gg = new THREE.Group();
     gg.position.set(g.x, 0, g.z);
     gg.rotation.y = g.yaw;
 
+    const beaconMeshes = [];
+    const beaconMat = new THREE.MeshBasicMaterial({
+      color: g.isFinish ? 0xfbbf24 : 0x38bdf8,
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+
     [-1, 1].forEach((side) => {
-      const buoy = buildMarineBuoy(g.isFinish);
+      const buoy = buildMarineBuoy(g.isFinish, glowTex);
       buoy.position.set(side * g.halfSpan, -0.35, 0);
       gg.add(buoy);
       animatedBuoys.push({
         obj: buoy,
         x: g.x + g.rx * side * g.halfSpan,
         z: g.z + g.rz * side * g.halfSpan,
+        rapids: g.rapids,
         baseY: -0.35,
         phase: g.index + side,
       });
+
+      // Twin slim vertical light beacons framing the gate from the buoys (never blocking center!)
+      const bCyl = new THREE.Mesh(
+        new THREE.CylinderGeometry(g.isFinish ? 0.52 : 0.36, g.isFinish ? 0.72 : 0.52, 32, 10, 1, true),
+        beaconMat
+      );
+      bCyl.position.set(side * g.halfSpan, 16, 0);
+      gg.add(bCyl);
+      beaconMeshes.push(bCyl);
     });
 
     const archMat = new THREE.MeshBasicMaterial({
       color: g.isFinish ? 0xf59e0b : 0x22d3ee,
       transparent: true,
-      opacity: 0.35,
+      opacity: 0.42,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    const arch = new THREE.Mesh(new THREE.TorusGeometry(g.halfSpan, g.isFinish ? 0.55 : 0.36, 8, 26, Math.PI), archMat);
-    arch.position.y = 0.8;
+    const arch = new THREE.Mesh(new THREE.TorusGeometry(g.halfSpan, g.isFinish ? 0.58 : 0.38, 10, 32, Math.PI), archMat);
+    arch.position.y = 0.85;
     gg.add(arch);
 
-    const beaconMat = new THREE.MeshBasicMaterial({
-      color: g.isFinish ? 0xfbbf24 : 0x38bdf8,
+    // Subtle floating arrow diamond high atop the active gate arch for crystal-clear navigation
+    const chevronMat = new THREE.MeshBasicMaterial({
+      color: g.isFinish ? 0xfbbf24 : 0x22d3ee,
       transparent: true,
-      opacity: 0.14,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
+      opacity: 0.88,
     });
-    const beacon = new THREE.Mesh(new THREE.CylinderGeometry(g.isFinish ? 1.1 : 0.65, g.isFinish ? 1.4 : 0.8, 34, 10, 1, true), beaconMat);
-    beacon.position.y = 17;
-    gg.add(beacon);
+    const chevron = new THREE.Mesh(new THREE.ConeGeometry(1.4, 2.8, 4), chevronMat);
+    chevron.rotation.x = Math.PI;
+    chevron.position.y = g.halfSpan + 3.4;
+    gg.add(chevron);
 
     if (g.isFinish) {
       const canvas = document.createElement('canvas');
@@ -484,11 +608,11 @@ export function buildLandmarksAndProps(scene, river, assets) {
     }
 
     group.add(gg);
-    gateVisuals.push({ group: gg, arch, archMat, beacon, beaconMat, data: g });
+    gateVisuals.push({ group: gg, arch, archMat, beaconMeshes, beaconMat, chevron, chevronMat, data: g });
   });
 
-  // --- 11. Floating Pickups & Boost Rings ---
-  const spawnPickup = (type, x, z, value = 1) => {
+  // --- 11. Floating Pickups & Boost Rings (precomputed `rapids` for zero per-frame spline queries!) ---
+  const spawnPickup = (type, x, z, rapids, value = 1) => {
     const mesh = buildPickupMesh(type, assets);
     if (!mesh) return;
     const pg = new THREE.Group();
@@ -504,109 +628,127 @@ export function buildLandmarksAndProps(scene, river, assets) {
     pg.add(halo);
 
     group.add(pg);
-    pickups.push({ type, x, z, value, group: pg, mesh, collected: false, phase: rand() * Math.PI * 2 });
+    pickups.push({ type, x, z, rapids, value, group: pg, mesh, collected: false, phase: rand() * Math.PI * 2 });
   };
 
-  for (let i = 0; i < 36; i++) {
-    const t = 0.08 + (i / 36) * 0.85;
+  for (let i = 0; i < 38; i++) {
+    const t = 0.08 + (i / 38) * 0.85;
     const f = river.getSampleAt(t);
-    const waveLat = Math.sin(t * Math.PI * 10) * 0.36 * f.halfWidth;
-    spawnPickup('coin', f.x + f.rx * waveLat, f.z + f.rz * waveLat, 10);
+    const waveLat = Math.sin(t * Math.PI * 10) * 0.34 * f.halfWidth;
+    spawnPickup('coin', f.x + f.rx * waveLat, f.z + f.rz * waveLat, f.rapids, 10);
   }
-  for (let i = 0; i < 11; i++) {
-    const t = 0.14 + (i / 11) * 0.76;
+  for (let i = 0; i < 12; i++) {
+    const t = 0.14 + (i / 12) * 0.76;
     const f = river.getSampleAt(t);
-    const lat = (i % 2 === 0 ? -0.35 : 0.35) * f.halfWidth;
-    spawnPickup(i % 3 === 1 ? 'repair' : 'fuel', f.x + f.rx * lat, f.z + f.rz * lat, 36);
+    const lat = (i % 2 === 0 ? -0.32 : 0.32) * f.halfWidth;
+    spawnPickup(i % 3 === 1 ? 'repair' : 'fuel', f.x + f.rx * lat, f.z + f.rz * lat, f.rapids, 42);
   }
   for (let i = 0; i < 6; i++) {
     const t = 0.20 + i * 0.125;
     const f = river.getSampleAt(t);
-    const lat = (i % 2 === 0 ? 0.18 : -0.22) * f.halfWidth;
-    spawnPickup('crate', f.x + f.rx * lat, f.z + f.rz * lat, 50);
+    const lat = (i % 2 === 0 ? 0.16 : -0.18) * f.halfWidth;
+    spawnPickup('crate', f.x + f.rx * lat, f.z + f.rz * lat, f.rapids, 50);
   }
 
   [0.125, 0.26, 0.43, 0.59, 0.74, 0.845].forEach((t, idx) => {
     const f = river.getSampleAt(t);
-    const lat = (idx % 2 === 0 ? -0.15 : 0.18) * f.halfWidth;
+    const lat = (idx % 2 === 0 ? -0.14 : 0.16) * f.halfWidth;
     const x = f.x + f.rx * lat;
     const z = f.z + f.rz * lat;
     const ringMesh = new THREE.Mesh(
-      new THREE.TorusGeometry(4.2, 0.36, 8, 22),
-      new THREE.MeshBasicMaterial({ color: 0x00f0ff, transparent: true, opacity: 0.78 })
+      new THREE.TorusGeometry(4.4, 0.38, 10, 26),
+      new THREE.MeshBasicMaterial({ color: 0x00f0ff, transparent: true, opacity: 0.82 })
     );
-    ringMesh.position.set(x, 3.0, z);
+    ringMesh.position.set(x, 3.2, z);
     ringMesh.rotation.y = Math.atan2(f.tx, f.tz);
     group.add(ringMesh);
-    boostRings.push({ x, z, radius: 5.0, mesh: ringMesh, cooldown: 0 });
+    boostRings.push({ x, z, radius: 5.4, mesh: ringMesh, cooldown: 0 });
   });
 
-  for (let i = 0; i < 16; i++) {
+  // Grounded shoreline logs tilted accurately along the river bank terrain!
+  for (let i = 0; i < 14; i++) {
     const t = 0.06 + rand() * 0.86;
     const f = river.getSampleAt(t);
     const side = rand() > 0.5 ? 1 : -1;
-    const dist = f.halfWidth + 0.5 + rand() * 2.5;
-    const log = assets.cloneNormalized('nature_log', { length: 5.5 + rand() * 3.0 });
+    const dist = f.halfWidth + 2.8 + rand() * 4.5;
+    const lx = f.x + f.rx * side * dist;
+    const lz = f.z + f.rz * side * dist;
+    const log = assets.cloneNormalized('nature_log', { length: 5.2 + rand() * 2.5 });
     if (!log) continue;
-    log.position.set(f.x + f.rx * side * dist, 0.15, f.z + f.rz * side * dist);
-    log.rotation.y = rand() * Math.PI * 2;
+    const yaw = Math.atan2(f.tx, f.tz) + (rand() - 0.5) * 0.65;
+    const dx = Math.sin(yaw) * 2.2;
+    const dz = Math.cos(yaw) * 2.2;
+    const hA = river.getTerrainHeight(lx - dx, lz - dz);
+    const hB = river.getTerrainHeight(lx + dx, lz + dz);
+    const midH = (hA + hB) * 0.5;
+    log.position.set(lx, Math.max(0.05, midH - 0.35), lz);
+    log.rotation.order = 'YXZ';
+    log.rotation.y = yaw;
+    log.rotation.x = Math.atan2(hA - hB, 4.4);
     group.add(log);
   }
 
   const update = (time, dt, nextGateIdx, weather, waveScale) => {
     if (lighthouseBeam) {
       lighthouseBeam.rotation.y += dt * 0.65;
-      lighthouseBeam.userData.beamMat.opacity = Math.min(0.42, 0.06 + weather.lanternGlow * 0.11);
+      lighthouseBeam.userData.beamMat.opacity = Math.min(0.45, 0.06 + weather.lanternGlow * 0.12);
     }
 
     lanternMats.forEach((m) => {
       if (m.emissiveIntensity !== undefined) m.emissiveIntensity = weather.lanternGlow;
     });
     lanternLights.forEach((l) => {
-      l.intensity = weather.lanternGlow * 26;
+      l.intensity = weather.lanternGlow * 28;
+    });
+    lanternSprites.forEach((sp) => {
+      sp.material.opacity = Math.min(0.95, 0.22 + weather.lanternGlow * 0.26);
     });
 
     for (const b of animatedBuoys) {
-      const q = river.query(b.x, b.z);
-      const wh = evaluateRiverWave(b.x, b.z, time, q.rapids, waveScale);
+      const wh = evaluateRiverWave(b.x, b.z, time, b.rapids, waveScale);
       b.obj.position.y = b.baseY + wh;
-      b.obj.rotation.z = Math.sin(time * 2.1 + b.phase) * 0.09;
-      b.obj.rotation.x = Math.cos(time * 1.7 + b.phase) * 0.07;
+      b.obj.rotation.z = Math.sin(time * 2.1 + b.phase) * 0.08;
+      b.obj.rotation.x = Math.cos(time * 1.7 + b.phase) * 0.06;
     }
 
     for (const r of foamRings) {
-      r.mesh.scale.setScalar(1.0 + Math.sin(time * 2.8 + r.phase) * 0.14);
+      r.mesh.scale.setScalar(1.0 + Math.sin(time * 2.5 + r.phase) * 0.10);
     }
 
     for (const w of whirlpoolMeshes) {
-      w.group.rotation.y += dt * 1.65 * w.data.spinDir;
+      w.group.rotation.y += dt * 1.85 * w.data.spinDir;
     }
 
     for (const gv of gateVisuals) {
       const idx = gv.data.index;
       if (idx === nextGateIdx) {
         gv.archMat.color.setHex(gv.data.isFinish ? 0xfbbf24 : 0x22d3ee);
-        gv.archMat.opacity = 0.72 + Math.sin(time * 6) * 0.18;
-        gv.beaconMat.opacity = 0.28 + Math.sin(time * 6) * 0.08;
-        gv.beacon.visible = true;
+        gv.archMat.opacity = 0.72 + Math.sin(time * 5.5) * 0.18;
+        gv.beaconMat.opacity = 0.26 + Math.sin(time * 5.5) * 0.08;
+        gv.beaconMeshes.forEach((bm) => (bm.visible = true));
+        gv.chevron.visible = true;
+        gv.chevron.position.y = gv.data.halfSpan + 3.4 + Math.sin(time * 4.5) * 0.9;
+        gv.chevron.rotation.y = time * 1.8;
       } else if (idx < nextGateIdx) {
         gv.archMat.color.setHex(0x22c55e);
-        gv.archMat.opacity = 0.18;
-        gv.beacon.visible = false;
+        gv.archMat.opacity = 0.16;
+        gv.beaconMeshes.forEach((bm) => (bm.visible = false));
+        gv.chevron.visible = false;
       } else {
-        gv.archMat.color.setHex(gv.data.isFinish ? 0xfbbf24 : 0x64748b);
-        gv.archMat.opacity = 0.22;
-        gv.beacon.visible = idx === nextGateIdx + 1;
-        gv.beaconMat.opacity = 0.08;
+        gv.archMat.color.setHex(gv.data.isFinish ? 0xfbbf24 : 0x94a3b8);
+        gv.archMat.opacity = 0.24;
+        const showNext = idx === nextGateIdx + 1;
+        gv.beaconMeshes.forEach((bm) => (bm.visible = showNext));
+        gv.beaconMat.opacity = 0.10;
+        gv.chevron.visible = false;
       }
     }
 
     for (const p of pickups) {
       if (p.collected) continue;
       p.mesh.rotation.y += dt * (p.type === 'coin' ? 2.6 : 1.2);
-      const q = river.query(p.x, p.z);
-      const wh = evaluateRiverWave(p.x, p.z, time, q.rapids, waveScale);
-      p.group.position.y = 1.35 + wh + Math.sin(time * 3.0 + p.phase) * 0.35;
+      const wh = evaluateRiverWave(p.x, p.z, time, p.rapids, waveScale);
+      p.group.position.y = 1.35 + wh + Math.sin(time * 3.0 + p.phase) * 0.32;
     }
 
     for (const br of boostRings) {
@@ -626,7 +768,7 @@ export function buildLandmarksAndProps(scene, river, assets) {
   return { group, pickups, boostRings, update, resetPickups };
 }
 
-function _createLanternPost(lanternMats, lanternLights, addRealLight) {
+function _createLanternPost(lanternMats, lanternLights, lanternSprites, glowTex, addRealLight) {
   const post = new THREE.Group();
   const pole = new THREE.Mesh(
     new THREE.CylinderGeometry(0.14, 0.2, 5.2, 8),
@@ -645,8 +787,25 @@ function _createLanternPost(lanternMats, lanternLights, addRealLight) {
   post.add(bulb);
   lanternMats.push(bulbMat);
 
+  if (glowTex) {
+    const sp = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: glowTex,
+        color: 0xffc86b,
+        transparent: true,
+        opacity: 0.5,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    sp.position.y = 5.3;
+    sp.scale.setScalar(5.2);
+    post.add(sp);
+    lanternSprites.push(sp);
+  }
+
   if (addRealLight) {
-    const pt = new THREE.PointLight(0xffb454, 10, 42, 1.5);
+    const pt = new THREE.PointLight(0xffb454, 10, 44, 1.5);
     pt.position.set(0, 5.3, 0);
     post.add(pt);
     lanternLights.push(pt);

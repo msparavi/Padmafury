@@ -7,7 +7,7 @@ import * as THREE from 'three';
  */
 export class RiverWorldData {
   constructor() {
-    // 2,200 m sinuous river curving north (-Z) with scenic bends and 3 biomes
+    // ~2,480 m sinuous river curving north (-Z) with scenic bends and 3 biomes
     const controlPts = [
       new THREE.Vector3(0, 0, 120),       // 0.00 Start Marina Basin (wide calm)
       new THREE.Vector3(0, 0, -40),       // 0.07 Launch channel
@@ -37,13 +37,13 @@ export class RiverWorldData {
       // Right-hand perpendicular vector (+X when heading -Z)
       const right = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
 
-      // Dynamic river half-width (wide basins at start/village/delta, tight thrilling rapids!)
-      let halfWidth = 37;
+      // Dynamic river half-width (wide basins at start/village/delta, thrilling rapids!)
+      let halfWidth = 38.5;
       halfWidth += 18 * Math.exp(-Math.pow((t - 0.04) / 0.08, 2)); // Start Marina basin
-      halfWidth -= 9 * Math.exp(-Math.pow((t - 0.28) / 0.06, 2));  // Stone Arch narrows
+      halfWidth -= 8.5 * Math.exp(-Math.pow((t - 0.28) / 0.06, 2)); // Stone Arch narrows
       halfWidth += 14 * Math.exp(-Math.pow((t - 0.46) / 0.08, 2)); // Ferry Crossing broad
       halfWidth += 9 * Math.exp(-Math.pow((t - 0.62) / 0.06, 2));  // Suspension Bridge
-      halfWidth -= 10 * Math.exp(-Math.pow((t - 0.72) / 0.07, 2)); // Whirlpool Narrows
+      halfWidth -= 9 * Math.exp(-Math.pow((t - 0.72) / 0.07, 2));  // Whirlpool Narrows
       halfWidth += 22 * Math.exp(-Math.pow((t - 0.94) / 0.09, 2)); // Lighthouse Delta
 
       // Rapids intensity (0 = calm, 1 = roaring whitewater!)
@@ -73,35 +73,35 @@ export class RiverWorldData {
 
     // Build whirlpools (s = normalized spline t, offset = fraction of halfWidth)
     this.whirlpools = [
-      this._placeFeature(0.24, -0.34, 10.5, 1, 1.0),
-      this._placeFeature(0.41, 0.32, 11.5, -1, 1.05),
-      this._placeFeature(0.70, -0.22, 12.5, 1, 1.25),
-      this._placeFeature(0.77, 0.28, 11.0, -1, 1.2),
-      this._placeFeature(0.86, -0.26, 10.5, 1, 1.0),
+      this._placeFeature(0.24, -0.38, 10.0, 1, 0.95),
+      this._placeFeature(0.41, 0.36, 11.0, -1, 1.0),
+      this._placeFeature(0.70, -0.28, 11.5, 1, 1.15),
+      this._placeFeature(0.77, 0.34, 10.5, -1, 1.1),
+      this._placeFeature(0.86, -0.32, 10.0, 1, 0.95),
     ];
 
     // Build floating timber jump ramps
     this.ramps = [
-      this._placeRamp(0.16, 0.12, 11.5, 5.4, 2.5),
-      this._placeRamp(0.35, -0.18, 12.0, 5.6, 2.7),
-      this._placeRamp(0.57, 0.22, 12.0, 5.6, 2.8),
-      this._placeRamp(0.81, -0.10, 12.5, 6.0, 3.0),
-      this._placeRamp(0.90, 0.15, 11.5, 5.6, 2.6),
+      this._placeRamp(0.16, 0.12, 12.0, 6.0, 2.6),
+      this._placeRamp(0.35, -0.18, 12.5, 6.2, 2.8),
+      this._placeRamp(0.57, 0.22, 12.5, 6.2, 2.9),
+      this._placeRamp(0.81, -0.10, 13.0, 6.5, 3.1),
+      this._placeRamp(0.90, 0.15, 12.0, 6.2, 2.7),
     ];
 
     // Build 16 sequential checkpoint gates from launch straight to lighthouse basin
     const gateOffsets = [
-      0, 0.22, -0.28, 0.18, -0.12, 0.25, -0.22, 0.05,
-      -0.26, 0.16, -0.05, 0.28, -0.20, 0.10, -0.16, 0.0,
+      0, 0.20, -0.24, 0.16, -0.10, 0.22, -0.18, 0.05,
+      -0.22, 0.14, -0.05, 0.24, -0.18, 0.08, -0.14, 0.0,
     ];
     this.gates = [];
     for (let i = 0; i < 16; i++) {
       const t = 0.085 + (i / 15) * 0.855;
       const f = this.getSampleAt(t);
-      const lat = gateOffsets[i] * f.halfWidth * 0.82;
+      const lat = gateOffsets[i] * f.halfWidth * 0.78;
       const x = f.x + f.rx * lat;
       const z = f.z + f.rz * lat;
-      const halfSpan = Math.min(13.5, Math.max(9.0, f.halfWidth * 0.34));
+      const halfSpan = Math.min(15.0, Math.max(10.5, f.halfWidth * 0.38));
       this.gates.push({
         index: i,
         t,
@@ -112,6 +112,7 @@ export class RiverWorldData {
         rx: f.rx,
         rz: f.rz,
         halfSpan,
+        rapids: f.rapids,
         yaw: Math.atan2(f.tx, f.tz),
         isFinish: i === 15,
       });
@@ -134,7 +135,7 @@ export class RiverWorldData {
     this.nearestGrid = new Uint16Array(this.gridResX * this.gridResZ);
     this._bakeNearestGrid();
 
-    // River boulders placed deterministically (cleared from gates & ramps!)
+    // River boulders placed deterministically with generous fair clearances
     this.boulders = this._generateRiverBoulders();
   }
 
@@ -222,7 +223,6 @@ export class RiverWorldData {
     const gx = Math.max(0, Math.min(this.gridResX - 1, Math.round(((x - minX) / (maxX - minX)) * (this.gridResX - 1))));
     const gz = Math.max(0, Math.min(this.gridResZ - 1, Math.round(((z - minZ) / (maxZ - minZ)) * (this.gridResZ - 1))));
     let best = this.nearestGrid[gz * this.gridResX + gx];
-    // Refine locally ±6 samples for smooth continuous derivatives
     let bestD2 = Infinity;
     const iStart = Math.max(0, best - 6);
     const iEnd = Math.min(this.sampleCount, best + 6);
@@ -239,10 +239,9 @@ export class RiverWorldData {
     const relZ = z - s.z;
     const signedDist = relX * s.rx + relZ * s.rz; // >0 right bank, <0 left bank
     const absDist = Math.abs(signedDist);
-    const edgeRatio = absDist / s.halfWidth; // <1 in river, >=1 on land
-    const bankDist = s.halfWidth - absDist;  // positive in water, negative on land
+    const edgeRatio = absDist / s.halfWidth;
+    const bankDist = s.halfWidth - absDist;
 
-    // Current pushes downstream along tangent (+t), faster in middle & rapids!
     const channelProfile = Math.max(0.25, 1.0 - edgeRatio * edgeRatio * 0.72);
     const currentMag = (2.6 + s.rapids * 6.8) * channelProfile;
 
@@ -273,50 +272,53 @@ export class RiverWorldData {
     const q = this.query(x, z);
     const { edgeRatio, t, biome } = q;
 
-    // Multi-frequency pseudo-natural ridge noise
     const n1 = Math.sin(x * 0.017 + z * 0.013) * Math.cos(z * 0.019 - x * 0.011);
     const n2 = Math.sin(x * 0.043 - z * 0.037) * 0.5 + Math.cos(z * 0.051 + x * 0.029) * 0.5;
     const n3 = Math.sin(x * 0.095 + z * 0.088) * 0.25;
 
     if (edgeRatio < 0.88) {
-      // Smooth riverbed descending toward center
       const d = edgeRatio / 0.88;
-      return -5.8 + d * d * 4.5 + n2 * 0.35;
+      return -5.8 + d * d * 4.5 + n2 * 0.32;
     }
 
-    // Bank transition (0.88 -> 1.15) rises out of water cleanly
-    if (edgeRatio < 1.16) {
-      const u = (edgeRatio - 0.88) / 0.28;
+    if (edgeRatio < 1.18) {
+      const u = (edgeRatio - 0.88) / 0.30;
       const smooth = u * u * (3 - 2 * u);
-      return -1.3 + smooth * 3.1 + n2 * 0.35;
+      return -1.3 + smooth * 3.1 + n2 * 0.30;
     }
 
-    // Outer valley walls / terraced riverbanks / canyon peaks
-    const out = edgeRatio - 1.16;
+    const out = edgeRatio - 1.18;
     const villageFlatten = Math.exp(-Math.pow((t - 0.45) / 0.075, 2));
     const marinaFlatten = Math.exp(-Math.pow((t - 0.045) / 0.065, 2));
     const flatFactor = 1.0 - 0.72 * Math.max(villageFlatten, marinaFlatten);
 
-    const gorgeBoost = biome === 0 ? 1.55 : biome === 1 ? 1.05 : 0.85;
-    const bankSlope = Math.pow(Math.min(out, 4.5), 1.38) * 14.5 * gorgeBoost * flatFactor;
-    const hills = (n1 * 9.5 + n2 * 4.8 + n3 * 1.9) * Math.min(1, out * 0.7) * gorgeBoost;
-    const outerPeak = Math.max(0, out - 1.8) * 12.0 * (0.6 + 0.5 * (n1 + 1) * 0.5);
+    const gorgeBoost = biome === 0 ? 1.42 : biome === 1 ? 1.02 : 0.84;
+    const bankSlope = Math.pow(Math.min(out, 4.5), 1.32) * 13.5 * gorgeBoost * flatFactor;
+    const hills = (n1 * 8.8 + n2 * 4.6 + n3 * 1.9) * Math.min(1, out * 0.7) * gorgeBoost;
+    const outerPeak = Math.max(0, out - 1.9) * 11.2 * (0.6 + 0.5 * (n1 + 1) * 0.5);
 
     return 1.8 + bankSlope + hills + outerPeak;
   }
 
   /**
-   * Returns ramp height at (x, z) if boat is over a timber jump ramp, else null.
+   * Finite-difference slope magnitude (rise/run) for grounding foliage naturally.
    */
+  getTerrainSlope(x, z) {
+    const e = 2.5;
+    const dx = (this.getTerrainHeight(x + e, z) - this.getTerrainHeight(x - e, z)) / (2 * e);
+    const dz = (this.getTerrainHeight(x, z + e) - this.getTerrainHeight(x, z - e)) / (2 * e);
+    return Math.hypot(dx, dz);
+  }
+
   sampleRamp(x, z) {
     for (const r of this.ramps) {
       const dx = x - r.x;
       const dz = z - r.z;
       const fwd = dx * r.tx + dz * r.tz;
       const lat = dx * r.rx + dz * r.rz;
-      if (Math.abs(lat) <= r.width * 0.54 && Math.abs(fwd) <= r.length * 0.52) {
-        const u = (fwd + r.length * 0.5) / r.length; // 0 = entry stern, 1 = high lip
-        const height = Math.pow(Math.max(0, Math.min(1, u)), 1.15) * r.peakHeight;
+      if (Math.abs(lat) <= r.width * 0.55 && Math.abs(fwd) <= r.length * 0.54) {
+        const u = (fwd + r.length * 0.5) / r.length;
+        const height = Math.pow(Math.max(0, Math.min(1, u)), 1.12) * r.peakHeight;
         return { ramp: r, u, height, slope: r.peakHeight / r.length };
       }
     }
@@ -331,30 +333,32 @@ export class RiverWorldData {
       return (seed - 1) / 2147483646;
     };
 
-    const count = 42;
+    const count = 34;
     for (let i = 0; i < count; i++) {
-      const t = 0.11 + (i / count) * 0.81 + (rand() - 0.5) * 0.012;
+      const t = 0.12 + (i / count) * 0.80 + (rand() - 0.5) * 0.012;
       const f = this.getSampleAt(t);
       const side = rand() > 0.5 ? 1 : -1;
-      const latFrac = side * (0.28 + rand() * 0.44);
+      // Keep boulders mostly flanking edges so central racing line stays exciting & fair
+      const latFrac = side * (0.38 + rand() * 0.36);
       const x = f.x + f.rx * latFrac * f.halfWidth;
       const z = f.z + f.rz * latFrac * f.halfWidth;
-      const radius = 2.6 + rand() * 2.8;
+      const radius = 2.4 + rand() * 2.2;
 
-      // Ensure clearance from gates, ramps, whirlpools, and ferry crossing
-      const clearGate = this.gates.every((g) => Math.hypot(x - g.x, z - g.z) > 14 + radius);
-      const clearRamp = this.ramps.every((r) => Math.hypot(x - r.x, z - r.z) > 16 + radius);
-      const clearWhirl = this.whirlpools.every((w) => Math.hypot(x - w.x, z - w.z) > w.radius + radius + 3);
-      const clearFerry = Math.abs(t - 0.48) > 0.025;
-      if (!clearGate || !clearRamp || !clearWhirl || !clearFerry) continue;
+      const clearGate = this.gates.every((g) => Math.hypot(x - g.x, z - g.z) > 19 + radius);
+      const clearRamp = this.ramps.every((r) => Math.hypot(x - r.x, z - r.z) > 20 + radius);
+      const clearWhirl = this.whirlpools.every((w) => Math.hypot(x - w.x, z - w.z) > w.radius + radius + 5);
+      const clearFerry = Math.abs(t - 0.48) > 0.032;
+      const clearBridges = Math.abs(t - 0.30) > 0.025 && Math.abs(t - 0.62) > 0.025;
+      if (!clearGate || !clearRamp || !clearWhirl || !clearFerry || !clearBridges) continue;
 
+      const variants = ['mossy1', 'mossy2', 'lime1', 'lime2'];
       boulders.push({
         x,
         z,
         radius,
-        scale: radius * 1.15,
+        visualHeight: radius * (0.85 + rand() * 0.45),
         rotY: rand() * Math.PI * 2,
-        variant: rand() > 0.45 ? 'mossy' : 'limestone',
+        variant: variants[Math.floor(rand() * variants.length)],
       });
     }
     return boulders;

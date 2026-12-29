@@ -8,8 +8,8 @@ export class HudManager {
     this.radarCanvas = document.getElementById('radar-canvas');
     this.rCtx = this.radarCanvas.getContext('2d');
     this.bannerTimer = 0;
+    this.touchPadsForced = false;
 
-    // Cache DOM refs
     this.el = {
       loading: document.getElementById('loading-screen'),
       loadBar: document.getElementById('loading-bar'),
@@ -20,6 +20,8 @@ export class HudManager {
       pauseModal: document.getElementById('pause-modal'),
       resultsModal: document.getElementById('results-modal'),
       lightning: document.getElementById('lightning-flash'),
+      damageVig: document.getElementById('damage-vignette'),
+      boostVig: document.getElementById('boost-vignette'),
       boatSelector: document.getElementById('boat-selector'),
       modeSelector: document.getElementById('mode-selector'),
       weatherSelector: document.getElementById('weather-selector'),
@@ -50,6 +52,8 @@ export class HudManager {
       biome: document.getElementById('hud-biome'),
       btnHudWeather: document.getElementById('btn-hud-weather'),
       btnHudLights: document.getElementById('btn-hud-lights'),
+      btnHudDriver: document.getElementById('btn-hud-driver'),
+      btnHudControls: document.getElementById('btn-hud-controls'),
       modeDesc: document.getElementById('mode-desc'),
     };
   }
@@ -68,6 +72,12 @@ export class HudManager {
   hideLoading() {
     this.el.loading.style.opacity = '0';
     setTimeout(() => this.el.loading.classList.add('hidden'), 420);
+  }
+
+  toggleTouchPads() {
+    this.touchPadsForced = !this.touchPadsForced;
+    this.el.hud.classList.toggle('show-touch', this.touchPadsForced);
+    this.el.btnHudControls?.classList.toggle('active', this.touchPadsForced);
   }
 
   buildSelectors({ selectedBoat, selectedMode, selectedWeather, selectedCam, onBoat, onMode, onWeather, onCam }) {
@@ -117,6 +127,7 @@ export class HudManager {
       this.el.camStrip.appendChild(btn);
     });
 
+    this.setCameraActive(selectedCam);
     this.updateTranslations(selectedBoat, selectedMode, selectedWeather);
   }
 
@@ -129,6 +140,8 @@ export class HudManager {
     document.getElementById('hud-hint').textContent = d.hud.controlsHint;
     this.el.modeDesc.textContent = d.modes[modeId].desc;
     this.el.btnHudWeather.textContent = d.weather[weatherId];
+    if (this.el.btnHudDriver) this.el.btnHudDriver.title = `${d.hud.driver} (F)`;
+    if (this.el.btnHudControls) this.el.btnHudControls.title = d.hud.controls;
 
     document.querySelectorAll('[data-i18n]').forEach((node) => {
       const path = node.getAttribute('data-i18n').split('.');
@@ -179,6 +192,7 @@ export class HudManager {
     document.querySelectorAll('#camera-strip .cam-btn').forEach((p) => {
       p.classList.toggle('active', p.id === `pick-cam-${camId}`);
     });
+    this.el.btnHudDriver?.classList.toggle('active', camId === 'cockpit');
   }
 
   setLightsActive(on) {
@@ -196,6 +210,10 @@ export class HudManager {
     this.el.hud.classList.toggle('hidden', state !== 'playing' && state !== 'paused');
     this.el.pauseModal.classList.toggle('hidden', state !== 'paused');
     this.el.resultsModal.classList.toggle('hidden', state !== 'results');
+    if (state !== 'playing') {
+      if (this.el.damageVig) this.el.damageVig.style.opacity = '0';
+      if (this.el.boostVig) this.el.boostVig.style.opacity = '0';
+    }
   }
 
   showResults({ titleKey, score, elapsed, topSpeedKts, coins, hullPct, airTime, rank, maxCombo, stars, isRace }) {
@@ -209,7 +227,7 @@ export class HudManager {
     document.getElementById('res-air').textContent = `${airTime.toFixed(1)}s`;
     document.getElementById('res-combo').textContent = `x${maxCombo}`;
     document.getElementById('res-rank-wrap').classList.toggle('hidden', !isRace);
-    document.getElementById('res-rank').textContent = `${rank}${['st', 'nd', 'rd', 'th'][Math.min(3, rank - 1)]}`;
+    document.getElementById('res-rank').textContent = `${rank}${['st', 'nd', 'rd', 'th'][Math.min(3, Math.max(0, rank - 1))]}`;
   }
 
   updateLive(dt, physics, gameState, traffic, rivals, pickups, lightningFlash) {
@@ -219,6 +237,12 @@ export class HudManager {
     }
 
     this.el.lightning.style.opacity = `${Math.min(0.65, lightningFlash * 0.6)}`;
+    if (this.el.damageVig) {
+      this.el.damageVig.style.opacity = `${Math.min(0.82, (physics.damageFlash || 0) * 0.72)}`;
+    }
+    if (this.el.boostVig) {
+      this.el.boostVig.style.opacity = physics.boosting ? '0.45' : '0';
+    }
 
     const speedMs = Math.hypot(physics.vx, physics.vz);
     const knots = Math.round(speedMs * 1.9438);
@@ -246,7 +270,6 @@ export class HudManager {
     const dispTime = gameState.mode === 'timetrial' ? Math.max(0, gameState.timeLeft) : gameState.elapsed;
     this.el.time.textContent = formatClock(dispTime);
 
-    // Compass heading & distance to next gate
     const deg = (((Math.round((-physics.yaw * 180) / Math.PI) + 180) % 360) + 360) % 360;
     const card = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(deg / 45) % 8];
     this.el.heading.textContent = `${card} ${String(deg).padStart(3, '0')}°`;
@@ -255,7 +278,6 @@ export class HudManager {
     const dist = Math.round(Math.hypot(g.x - physics.x, g.z - physics.z));
     this.el.distNext.textContent = `${dist}m`;
 
-    // Combo
     if (gameState.combo > 1 && gameState.comboTimer > 0) {
       this.el.combo.classList.remove('hidden');
       this.el.comboVal.textContent = `x${gameState.combo}`;
@@ -263,7 +285,6 @@ export class HudManager {
       this.el.combo.classList.add('hidden');
     }
 
-    // Priority alert pill
     const d = this.t().hud;
     let alertTxt = null;
     if (physics.wrongWay) alertTxt = d.wrongWay;
@@ -280,7 +301,6 @@ export class HudManager {
       this.el.alert.classList.add('hidden');
     }
 
-    // Biome name label under radar
     const q = this.river.query(physics.x, physics.z);
     const biomeNames = this.lang === 'bn'
       ? ['সবুজ গিরিখাত', 'সেতু ও গ্রাম', 'পদ্মা ডেল্টা']
@@ -296,13 +316,11 @@ export class HudManager {
     const H = this.radarCanvas.height;
     ctx.clearRect(0, 0, W, H);
 
-    // Local radar centered on player boat, north-up (-Z is UP on canvas!)
-    const scale = 0.25;
+    const scale = 0.24;
     const cx = W * 0.5;
     const cy = H * 0.56;
     const toScreen = (wx, wz) => [cx + (wx - physics.x) * scale, cy + (wz - physics.z) * scale];
 
-    // River channel polygon band
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.beginPath();
@@ -313,25 +331,23 @@ export class HudManager {
       else ctx.lineTo(px, py);
     }
     ctx.strokeStyle = 'rgba(34, 211, 238, 0.24)';
-    ctx.lineWidth = 24;
+    ctx.lineWidth = 22;
     ctx.stroke();
 
     ctx.strokeStyle = 'rgba(14, 116, 144, 0.72)';
-    ctx.lineWidth = 17;
+    ctx.lineWidth = 15;
     ctx.stroke();
 
-    // Whirlpools
     for (const w of this.river.whirlpools) {
       const [px, py] = toScreen(w.x, w.z);
       if (px < -10 || px > W + 10 || py < -10 || py > H + 10) continue;
-      ctx.strokeStyle = 'rgba(125, 211, 252, 0.7)';
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.72)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.arc(px, py, w.radius * scale, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    // Active Pickups (fuel & repair)
     for (const p of pickups) {
       if (p.collected || p.type === 'coin') continue;
       const [px, py] = toScreen(p.x, p.z);
@@ -340,7 +356,6 @@ export class HudManager {
       ctx.fillRect(px - 2.2, py - 2.2, 4.4, 4.4);
     }
 
-    // Gates (highlight active next gate in bright amber/cyan!)
     for (const g of this.river.gates) {
       const [px, py] = toScreen(g.x, g.z);
       if (px < -8 || px > W + 8 || py < -8 || py > H + 8) continue;
@@ -350,7 +365,6 @@ export class HudManager {
       ctx.fill();
     }
 
-    // AI traffic boats
     for (const tr of traffic) {
       const [px, py] = toScreen(tr.x, tr.z);
       if (px < -8 || px > W + 8 || py < -8 || py > H + 8) continue;
@@ -360,7 +374,6 @@ export class HudManager {
       ctx.fill();
     }
 
-    // AI Rivals
     if (showRivals) {
       for (const rv of rivals) {
         const [px, py] = toScreen(rv.x, rv.z);
@@ -372,10 +385,8 @@ export class HudManager {
       }
     }
 
-    // Player heading triangle at center
     ctx.save();
     ctx.translate(cx, cy);
-    // Boat heading yaw=Math.PI points -Z (up on screen), yaw=0 points +Z (down)
     ctx.rotate(-physics.yaw + Math.PI);
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();

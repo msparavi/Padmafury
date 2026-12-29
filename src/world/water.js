@@ -2,28 +2,29 @@ import * as THREE from 'three';
 
 /**
  * Synchronized CPU + GPU Gerstner/FBM flowing river wave model.
- * The GPU vertex shader and CPU buoyancy sampler evaluate identical wave math
- * so hulls ride visibly on top of every swelling crest and rapid chop!
+ * Frequencies are calibrated to match the high-density river mesh cleanly
+ * with zero Nyquist aliasing while dual/tri-layer normal maps render crisp micro-ripples.
  */
 export function evaluateRiverWave(x, z, t, rapids = 0.15, waveScale = 1.0) {
-  const amp = (0.28 + rapids * 0.52) * waveScale;
+  const amp = (0.26 + rapids * 0.46) * waveScale;
 
-  const w1 = Math.sin(z * 0.11 + t * 2.35 + x * 0.03) * amp * 0.52;
-  const w2 = Math.sin(x * 0.16 - z * 0.09 + t * 3.15) * amp * 0.28;
-  const w3 = Math.cos(z * 0.26 + x * 0.21 + t * 4.2) * amp * 0.14;
-  const chop = Math.sin(z * 0.47 - x * 0.31 + t * 5.8) * amp * (0.08 + rapids * 0.14);
+  const w1 = Math.sin(z * 0.095 + t * 2.15 + x * 0.025) * amp * 0.56;
+  const w2 = Math.sin(x * 0.14 - z * 0.085 + t * 2.85) * amp * 0.28;
+  const w3 = Math.cos(z * 0.21 + x * 0.17 + t * 3.65) * amp * 0.14;
+  const chop = Math.sin(z * 0.34 - x * 0.24 + t * 4.7) * amp * (0.06 + rapids * 0.11);
 
   return w1 + w2 + w3 + chop;
 }
 
 /**
- * Creates the sculpted PBR river valley terrain mesh with vertex-encoded biome,
- * wet shoreline, riverbed, sandy shoal, grass bank, and cliff attributes.
+ * Creates the sculpted PBR river valley terrain mesh with slope-aware biome coloring:
+ * wet dark river-edge mud, warm sunlit sandbars, lush emerald delta grass,
+ * mossy ledges, and stratified limestone canyon cliffs.
  */
 export function createTerrainMesh(river, assets) {
   const { minX, maxX, minZ, maxZ } = river.bounds;
-  const segX = 72;
-  const segZ = 160;
+  const segX = 88;
+  const segZ = 200;
   const sizeX = maxX - minX;
   const sizeZ = maxZ - minZ;
 
@@ -32,37 +33,59 @@ export function createTerrainMesh(river, assets) {
   geo.translate((minX + maxX) * 0.5, 0, (minZ + maxZ) * 0.5);
 
   const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const z = pos.getZ(i);
+    pos.setY(i, river.getTerrainHeight(x, z));
+  }
+
+  geo.computeVertexNormals();
+  const norm = geo.attributes.normal;
   const colors = new Float32Array(pos.count * 3);
 
-  const cBed = new THREE.Color(0x1f312c);
-  const cSand = new THREE.Color(0xc8b288);
-  const cGrass = new THREE.Color(0x3a6430);
-  const cMoss = new THREE.Color(0x2d502b);
-  const cCliff = new THREE.Color(0x5d5a53);
-  const cPeak = new THREE.Color(0x736f68);
+  const cBed = new THREE.Color(0x1b332e);
+  const cWetSand = new THREE.Color(0x7c6a4a);
+  const cSand = new THREE.Color(0xd1bc92);
+  const cGrassGorge = new THREE.Color(0x3a6f33);
+  const cGrassDelta = new THREE.Color(0x2e6430);
+  const cMoss = new THREE.Color(0x2c562c);
+  const cCliff = new THREE.Color(0x66645c);
+  const cCliffDark = new THREE.Color(0x474a48);
+  const cPeak = new THREE.Color(0x7c7f78);
   const tmp = new THREE.Color();
 
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
+    const y = pos.getY(i);
     const z = pos.getZ(i);
-    const h = river.getTerrainHeight(x, z);
-    pos.setY(i, h);
+    const ny = norm.getY(i); // 1 = flat, 0 = vertical cliff
+    const steep = THREE.MathUtils.clamp((0.88 - ny) / 0.34, 0, 1);
 
     const q = river.query(x, z);
-    const noise = Math.sin(x * 0.08) * Math.cos(z * 0.07) * 0.5 + 0.5;
+    const n1 = Math.sin(x * 0.065 + z * 0.042) * Math.cos(z * 0.058 - x * 0.031) * 0.5 + 0.5;
+    const strata = Math.sin(y * 0.55 + x * 0.04) * 0.5 + 0.5;
 
-    if (h < -0.5) {
-      tmp.copy(cBed).lerp(cSand, Math.max(0, (h + 3.8) / 3.3) * 0.45);
-    } else if (h < 1.9) {
-      tmp.copy(cSand).lerp(cGrass, Math.max(0, (h - 0.5) / 1.4));
-    } else if (h < 11.5) {
-      const grassCol = q.biome === 2 ? cMoss : cGrass;
-      tmp.copy(grassCol).lerp(cCliff, Math.max(0, (h - 7.5) / 6.0) * 0.55);
-      tmp.offsetHSL(0, (noise - 0.5) * 0.08, (noise - 0.5) * 0.07);
-    } else if (h < 34) {
-      tmp.copy(cCliff).lerp(cMoss, noise * 0.25 * Math.max(0, 1 - (h - 11.5) / 18));
+    if (y < -0.6) {
+      tmp.copy(cBed).lerp(cWetSand, THREE.MathUtils.clamp((y + 4.2) / 3.6, 0, 1) * 0.55);
+    } else if (y < 0.7) {
+      // Damp shoreline band
+      tmp.copy(cWetSand).lerp(cSand, THREE.MathUtils.clamp((y + 0.6) / 1.3, 0, 1));
+    } else if (y < 2.2) {
+      const grassBase = q.biome === 2 ? cGrassDelta : cGrassGorge;
+      tmp.copy(cSand).lerp(grassBase, THREE.MathUtils.clamp((y - 0.7) / 1.5, 0, 1));
+    } else if (y < 18) {
+      const grassBase = q.biome === 2 ? cGrassDelta : cGrassGorge;
+      tmp.copy(grassBase).lerp(cMoss, n1 * 0.55);
+      // Blend rich rocky cliffs on steeper gorge faces
+      const rockCol = cCliffDark.clone().lerp(cCliff, strata);
+      tmp.lerp(rockCol, steep * 0.85);
+      tmp.offsetHSL(0, (n1 - 0.5) * 0.06, (n1 - 0.5) * 0.08);
+    } else if (y < 42) {
+      const rockCol = cCliffDark.clone().lerp(cCliff, strata);
+      tmp.copy(rockCol).lerp(cMoss, (1 - steep) * 0.65 + n1 * 0.18);
     } else {
-      tmp.copy(cCliff).lerp(cPeak, Math.min(1, (h - 34) / 22));
+      tmp.copy(cCliff).lerp(cPeak, THREE.MathUtils.clamp((y - 42) / 22, 0, 1));
+      tmp.lerp(cMoss, (1 - steep) * 0.25);
     }
 
     colors[i * 3] = tmp.r;
@@ -71,24 +94,28 @@ export function createTerrainMesh(river, assets) {
   }
 
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geo.computeVertexNormals();
 
   const grassTex = assets.textures.get('grass_diff');
   const grassNor = assets.textures.get('grass_nor');
-  if (grassTex) grassTex.repeat.set(34, 110);
-  if (grassNor) grassNor.repeat.set(34, 110);
+  if (grassTex) {
+    grassTex.repeat.set(42, 140);
+    grassTex.needsUpdate = true;
+  }
+  if (grassNor) {
+    grassNor.repeat.set(42, 140);
+    grassNor.needsUpdate = true;
+  }
 
   const mat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     map: grassTex || null,
     normalMap: grassNor || null,
-    normalScale: new THREE.Vector2(0.85, 0.85),
-    roughness: 0.92,
-    metalness: 0.03,
-    envMapIntensity: 0.55,
+    normalScale: new THREE.Vector2(1.15, 1.15),
+    roughness: 0.90,
+    metalness: 0.02,
+    envMapIntensity: 0.58,
   });
 
-  // Blend subtle rock/sand detail coloration without heavy custom fragment cost
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
   mesh.castShadow = false;
@@ -98,28 +125,28 @@ export function createTerrainMesh(river, assets) {
 
 /**
  * Custom GLSL Animated Flowing River Water Mesh.
- * Follows the river spline shape with extra vertex density inside the channel!
+ * Uses 3 non-collinear rotated normal-map layers to eliminate repeating tile patterns
+ * completely across Chase, Driver View, and high Drone camera angles!
  */
 export function createRiverWater(river, assets, initialWeather) {
-  const segLen = 144;
-  const segWid = 26;
+  const segLen = 260;
+  const segWid = 30;
   const positions = [];
   const uvs = [];
-  const meta = []; // x = edgeRatio (0 center, 1 bank, 1.3 submerged margin), y = rapids, z = spline t
+  const meta = []; // x = edgeRatio, y = rapids, z = spline t
   const indices = [];
 
   for (let i = 0; i <= segLen; i++) {
     const t = i / segLen;
     const f = river.getSampleAt(t);
-    // Extend water slightly past bank edge so it tucks cleanly under sculpted sand banks
-    const extHalf = f.halfWidth + 14.0;
+    const extHalf = f.halfWidth + 15.0;
     for (let j = 0; j <= segWid; j++) {
-      const v = (j / segWid) * 2 - 1; // -1 left .. +1 right
+      const v = (j / segWid) * 2 - 1;
       const lat = v * extHalf;
       const x = f.x + f.rx * lat;
       const z = f.z + f.rz * lat;
       positions.push(x, 0, z);
-      uvs.push(v * (extHalf / 22.0), t * (river.totalLength / 26.0));
+      uvs.push(v * (extHalf / 24.0), t * (river.totalLength / 28.0));
       meta.push(Math.abs(lat) / f.halfWidth, f.rapids, t);
     }
   }
@@ -141,7 +168,7 @@ export function createRiverWater(river, assets, initialWeather) {
   geo.setIndex(indices);
   geo.computeVertexNormals();
 
-  const normalMap = assets.textures.get('waternormals');
+  const normalMap = assets.textures.get('waternormals') || assets.textures.get('flat_normal');
 
   const uniforms = {
     uTime: { value: 0 },
@@ -151,6 +178,7 @@ export function createRiverWater(river, assets, initialWeather) {
     uSunDir: { value: new THREE.Vector3(...initialWeather.sunPos).normalize() },
     uSunColor: { value: new THREE.Color(initialWeather.sunColor) },
     uSkyColor: { value: new THREE.Color(initialWeather.skyHorizon) },
+    uSkyTop: { value: new THREE.Color(initialWeather.skyTop) },
     uShallowColor: { value: new THREE.Color(initialWeather.waterShallow) },
     uDeepColor: { value: new THREE.Color(initialWeather.waterDeep) },
     uFoamColor: { value: new THREE.Color(initialWeather.waterFoam) },
@@ -173,11 +201,11 @@ export function createRiverWater(river, assets, initialWeather) {
       varying float vFogDepth;
 
       float riverWave(float x, float z, float t, float rapids, float ws) {
-        float amp = (0.28 + rapids * 0.52) * ws;
-        float w1 = sin(z * 0.11 + t * 2.35 + x * 0.03) * amp * 0.52;
-        float w2 = sin(x * 0.16 - z * 0.09 + t * 3.15) * amp * 0.28;
-        float w3 = cos(z * 0.26 + x * 0.21 + t * 4.2) * amp * 0.14;
-        float chop = sin(z * 0.47 - x * 0.31 + t * 5.8) * amp * (0.08 + rapids * 0.14);
+        float amp = (0.26 + rapids * 0.46) * ws;
+        float w1 = sin(z * 0.095 + t * 2.15 + x * 0.025) * amp * 0.56;
+        float w2 = sin(x * 0.14 - z * 0.085 + t * 2.85) * amp * 0.28;
+        float w3 = cos(z * 0.21 + x * 0.17 + t * 3.65) * amp * 0.14;
+        float chop = sin(z * 0.34 - x * 0.24 + t * 4.7) * amp * (0.06 + rapids * 0.11);
         return w1 + w2 + w3 + chop;
       }
 
@@ -203,6 +231,7 @@ export function createRiverWater(river, assets, initialWeather) {
       uniform vec3 uSunDir;
       uniform vec3 uSunColor;
       uniform vec3 uSkyColor;
+      uniform vec3 uSkyTop;
       uniform vec3 uShallowColor;
       uniform vec3 uDeepColor;
       uniform vec3 uFoamColor;
@@ -215,64 +244,79 @@ export function createRiverWater(river, assets, initialWeather) {
       varying float vWaveH;
       varying float vFogDepth;
 
+      mat2 rot2(float a) {
+        float c = cos(a);
+        float s = sin(a);
+        return mat2(c, -s, s, c);
+      }
+
       void main() {
         float edgeRatio = vMeta.x;
         float rapids = vMeta.y;
 
-        // Dual flowing normal map advection along river downstream direction (-v)
-        float flowSpeed = (0.34 + rapids * 0.46) * (1.0 + uRain * 0.28);
-        vec2 uv1 = vUv * vec2(1.4, 0.85) + vec2(sin(uTime * 0.18) * 0.04, -uTime * flowSpeed);
-        vec2 uv2 = vUv * vec2(2.6, 1.9) + vec2(-0.11 * uTime * 0.35, -uTime * flowSpeed * 1.48);
+        // 3 rotated, non-rational-scale flowing normal layers -> zero visible grid tiling!
+        float flowSpeed = (0.28 + rapids * 0.44) * (1.0 + uRain * 0.22);
+        vec2 wp = vWorldPos.xz;
+        vec2 uv1 = vUv * vec2(0.72, 0.54) + vec2(sin(uTime * 0.14) * 0.05, -uTime * flowSpeed);
+        vec2 uv2 = rot2(0.64) * (wp * 0.043) + vec2(-0.08 * uTime, -uTime * flowSpeed * 1.37);
+        vec2 uv3 = rot2(-0.89) * (wp * 0.081) + vec2(0.06 * uTime, -uTime * flowSpeed * 0.89);
+
         vec3 n1 = texture2D(uNormalMap, uv1).rgb * 2.0 - 1.0;
         vec3 n2 = texture2D(uNormalMap, uv2).rgb * 2.0 - 1.0;
-        vec3 norm = normalize(vec3(
-          (n1.x + n2.x) * (0.48 + rapids * 0.35 + uRain * 0.2),
-          1.55,
-          (n1.y + n2.y) * (0.48 + rapids * 0.35 + uRain * 0.2)
-        ));
+        vec3 n3 = texture2D(uNormalMap, uv3).rgb * 2.0 - 1.0;
+
+        float strength = 0.34 + rapids * 0.28 + uRain * 0.16;
+        vec2 grad = (n1.xy * 0.52 + n2.xy * 0.32 + n3.xy * 0.22) * strength;
+        vec3 norm = normalize(vec3(grad.x, 1.35, grad.y));
 
         vec3 viewDir = normalize(cameraPosition - vWorldPos);
         float NdotV = max(dot(norm, viewDir), 0.001);
-        float fresnel = 0.06 + 0.94 * pow(1.0 - NdotV, 4.2);
+        float fresnel = 0.04 + 0.96 * pow(1.0 - NdotV, 4.0);
 
-        // Water color absorption: shallow turquoise near banks -> deep indigo-emerald mid-river
+        // Rich emerald-teal shallow -> deep sapphire-green mid-channel
         float depthT = clamp(1.0 - edgeRatio * 0.92, 0.0, 1.0);
-        vec3 bodyColor = mix(uShallowColor, uDeepColor, pow(depthT, 0.72));
+        vec3 bodyColor = mix(uShallowColor, uDeepColor, pow(depthT, 0.68));
 
-        // Sky reflection blended with Fresnel
-        vec3 waterCol = mix(bodyColor, uSkyColor * 0.96, fresnel * 0.82);
+        // Sky gradient reflection modulated by viewing angle
+        vec3 reflDir = reflect(-viewDir, norm);
+        float skyH = clamp(reflDir.y, 0.0, 1.0);
+        vec3 envRefl = mix(uSkyColor, uSkyTop, pow(skyH, 0.65));
+        vec3 waterCol = mix(bodyColor, envRefl, fresnel * 0.78);
 
-        // Crisp sun specular glitter path
+        // Dual sun specular glints (sharp diamond sparkles + soft sheen)
         vec3 halfVec = normalize(uSunDir + viewDir);
-        float specTight = pow(max(dot(norm, halfVec), 0.0), 190.0) * 2.3;
-        float specBroad = pow(max(dot(norm, halfVec), 0.0), 28.0) * 0.32;
-        waterCol += uSunColor * (specTight + specBroad);
+        float NdotH = max(dot(norm, halfVec), 0.0);
+        float specTight = pow(NdotH, 240.0) * 2.5;
+        float specMid = pow(NdotH, 42.0) * 0.36;
+        waterCol += uSunColor * (specTight + specMid);
 
-        // Caustic subtle shimmer in shallows
-        float caustic = smoothstep(0.35, 0.85, sin(vWorldPos.x * 0.65 + n1.x * 4.0) * cos(vWorldPos.z * 0.65 - uTime * 2.4));
-        waterCol += uShallowColor * caustic * (1.0 - depthT) * 0.24;
+        // Sunlit shallow caustic shimmer
+        float caustic = smoothstep(0.32, 0.88, sin(wp.x * 0.52 + n1.x * 3.5) * cos(wp.y * 0.52 - uTime * 2.1 + n2.y * 2.5));
+        waterCol += uShallowColor * caustic * (1.0 - depthT) * 0.32;
 
-        // Shoreline foam + boiling whitewater rapids streaks + crest caps
-        float shoreFoam = smoothstep(0.76, 0.99, edgeRatio + n2.x * 0.09);
-        float rapidNoise = texture2D(uNormalMap, vUv * vec2(1.9, 1.3) + vec2(0.0, -uTime * flowSpeed * 1.9)).r;
-        float rapidFoam = smoothstep(0.46, 0.84, rapidNoise * rapids * 1.45 + vWaveH * 0.38);
-        float crestFoam = smoothstep(0.32 * uWaveScale, 0.78 * uWaveScale, vWaveH) * (0.28 + rapids * 0.65);
+        // Shoreline gentle surf + whitewater rapids flow streaks + swelling wave crest caps
+        float shoreFoam = smoothstep(0.79, 0.99, edgeRatio + n2.x * 0.065 + n3.y * 0.035);
+        float streakNoise = texture2D(uNormalMap, vUv * vec2(1.4, 0.52) + vec2(n2.x * 0.04, -uTime * flowSpeed * 1.95)).r;
+        float rapidFoam = smoothstep(0.52, 0.86, streakNoise * (rapids * 1.48) + vWaveH * 0.28);
+        float crestFoam = smoothstep(0.36 * uWaveScale, 0.82 * uWaveScale, vWaveH) * (0.18 + rapids * 0.55);
 
-        // Rain ring sparkle during storm
+        // Storm raindrop ripple rings
         float rainSparkle = 0.0;
         if (uRain > 0.05) {
-          float rp = sin(vWorldPos.x * 2.8 + uTime * 9.0) * cos(vWorldPos.z * 2.8 - uTime * 11.0);
-          rainSparkle = smoothstep(0.86, 0.99, rp) * uRain * 0.45;
+          float rp = sin(wp.x * 2.6 + uTime * 8.5 + n2.x * 2.0) * cos(wp.y * 2.6 - uTime * 10.5 + n3.y * 2.0);
+          rainSparkle = smoothstep(0.87, 0.99, rp) * uRain * 0.42;
         }
 
-        float foam = clamp(shoreFoam * 0.68 + rapidFoam * 0.82 + crestFoam + rainSparkle, 0.0, 0.94);
+        float foam = clamp(shoreFoam * 0.62 + rapidFoam * 0.72 + crestFoam + rainSparkle, 0.0, 0.92);
         waterCol = mix(waterCol, uFoamColor, foam);
 
-        // Subtle exponential fog matching Three.js FogExp2
+        // Soft shoreline transparency blend
+        float alpha = mix(0.86, 0.97, clamp(depthT * 0.78 + foam * 0.55, 0.0, 1.0));
+
+        // Exponential distance fog matching Three.js FogExp2
         float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vFogDepth * vFogDepth);
         waterCol = mix(waterCol, uFogColor, clamp(fogFactor, 0.0, 1.0));
 
-        float alpha = mix(0.88, 0.97, clamp(depthT * 0.8 + foam * 0.5, 0.0, 1.0));
         gl_FragColor = vec4(waterCol, alpha);
       }
     `,

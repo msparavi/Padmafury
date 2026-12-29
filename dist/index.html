@@ -2,21 +2,24 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>PADMA FURY — 3D River Rapids Expedition</title>
-  <meta name="description" content="A realistic 3D river boat racing and rapids crossing expedition powered by Three.js and open-source CC0 GLB models, featuring multi-point buoyancy physics, dynamic weather, AI river ferries, and six camera angles." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='10' fill='%23061826'/%3E%3Cpath d='M6 31l36-11-6 14H12L6 31z' fill='none' stroke='%2322d3ee' stroke-width='3' stroke-linejoin='round'/%3E%3Cpath d='M18 26V12l11 8' fill='none' stroke='%23f59e0b' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M6 39c4-2 8 2 12 0s8 2 12 0 8 2 12 0' fill='none' stroke='%2338bdf8' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <meta name="description" content="A realistic 3D river boat racing and rapids crossing expedition powered by Three.js and open-source CC0 GLB models, featuring multi-point buoyancy physics, dynamic weather, AI river ferries, 3D Driver View helm, and six camera angles." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Bengali:wght@400;600;700&family=Outfit:wght@400;500;600;700;800&family=Rajdhani:wght@600;700&display=swap" rel="stylesheet" />
-  <script type="module" crossorigin src="./assets/index-CB36_1re.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-DmJWweJb.css">
+  <script type="module" crossorigin src="./assets/index-jJLWzls3.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-CuYupZeQ.css">
 </head>
 <body>
   <div id="app">
     <canvas id="game-canvas" aria-label="Padma Fury 3D River Viewport"></canvas>
 
-    <!-- Lightning flash overlay (monsoon storm) -->
+    <!-- Atmospheric Screen Overlays -->
     <div id="lightning-flash" aria-hidden="true"></div>
+    <div id="damage-vignette" aria-hidden="true"></div>
+    <div id="boost-vignette" aria-hidden="true"></div>
 
     <!-- Loading Screen -->
     <div id="loading-screen" class="overlay loading-overlay">
@@ -47,30 +50,32 @@
         </div>
         <div class="top-utils">
           <button id="btn-lang" class="chip-btn" type="button" title="Toggle English / Bengali">বাং / EN</button>
-          <button id="btn-sound-title" class="icon-btn" type="button" aria-label="Toggle Audio">
-            <svg class="ic-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+          <button id="btn-sound-title" class="icon-btn active" type="button" aria-label="Toggle Audio" title="Audio">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
           </button>
         </div>
       </header>
 
-      <!-- Selected Boat Showcase Floating Spec Panel (Right) -->
-      <aside class="vessel-card glass-surface" aria-label="Selected Boat Specifications">
-        <div class="vessel-card-head">
-          <div>
-            <div id="boat-class" class="vessel-cls">Racing Hydroplane</div>
-            <h2 id="boat-name" class="vessel-name">Hydro-X1</h2>
+      <!-- Middle flex zone keeps boat card cleanly separated from header AND footer on all screen heights -->
+      <div class="title-middle">
+        <aside class="vessel-card glass-surface" aria-label="Selected Boat Specifications">
+          <div class="vessel-card-head">
+            <div>
+              <div id="boat-class" class="vessel-cls">Racing Hydroplane</div>
+              <h2 id="boat-name" class="vessel-name">Hydro-X1</h2>
+            </div>
+            <span id="boat-accent-dot" class="vessel-dot"></span>
           </div>
-          <span id="boat-accent-dot" class="vessel-dot"></span>
-        </div>
-        <p id="boat-note" class="vessel-note">Extreme top speed &amp; agile carving over flat crests.</p>
-        <div class="stat-rows">
-          <div class="stat-row"><span data-i18n="stats.speed">Speed</span><div class="bar"><i id="stat-speed"></i></div><b id="val-speed">98</b></div>
-          <div class="stat-row"><span data-i18n="stats.handling">Handling</span><div class="bar"><i id="stat-handling"></i></div><b id="val-handling">88</b></div>
-          <div class="stat-row"><span data-i18n="stats.stability">Stability</span><div class="bar"><i id="stat-stability"></i></div><b id="val-stability">70</b></div>
-          <div class="stat-row"><span data-i18n="stats.hull">Hull</span><div class="bar"><i id="stat-hull"></i></div><b id="val-hull">65</b></div>
-          <div class="stat-row"><span data-i18n="stats.fuel">Fuel</span><div class="bar"><i id="stat-fuel"></i></div><b id="val-fuel">68</b></div>
-        </div>
-      </aside>
+          <p id="boat-note" class="vessel-note">Extreme top speed &amp; agile carving over flat crests.</p>
+          <div class="stat-rows">
+            <div class="stat-row"><span data-i18n="stats.speed">Speed</span><div class="bar"><i id="stat-speed"></i></div><b id="val-speed">98</b></div>
+            <div class="stat-row"><span data-i18n="stats.handling">Handling</span><div class="bar"><i id="stat-handling"></i></div><b id="val-handling">88</b></div>
+            <div class="stat-row"><span data-i18n="stats.stability">Stability</span><div class="bar"><i id="stat-stability"></i></div><b id="val-stability">74</b></div>
+            <div class="stat-row"><span data-i18n="stats.hull">Hull</span><div class="bar"><i id="stat-hull"></i></div><b id="val-hull">72</b></div>
+            <div class="stat-row"><span data-i18n="stats.fuel">Fuel</span><div class="bar"><i id="stat-fuel"></i></div><b id="val-fuel">76</b></div>
+          </div>
+        </aside>
+      </div>
 
       <!-- Bottom Launch Dock -->
       <footer class="title-bottom">
@@ -100,7 +105,7 @@
 
     <!-- Active In-Game HUD -->
     <div id="hud" class="hud hidden" aria-label="Game Heads-Up Display">
-      <!-- Top Bar: Score/Gate | Heading Compass | Controls & Quick Switchers -->
+      <!-- Top Bar -->
       <div class="hud-top">
         <div class="hud-metrics glass-surface">
           <div class="metric">
@@ -129,32 +134,42 @@
           </div>
         </div>
 
-        <!-- Center Compass Ribbon -->
         <div class="compass-pill glass-surface" aria-hidden="true">
           <span id="hud-heading">N 000°</span>
           <span class="compass-sep">·</span>
           <span id="hud-dist-next">120m</span>
         </div>
 
-        <!-- Top Right Utility Buttons -->
         <div class="hud-actions">
           <button id="btn-hud-weather" class="chip-btn glass-surface" type="button" title="Cycle Weather (V)">Day</button>
+          <button id="btn-hud-driver" class="icon-btn glass-surface" type="button" title="Driver View (F)" aria-label="Driver View">
+            <!-- Steering wheel / helm icon -->
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><path d="M12 4v6M4.9 16l5.4-3.1M19.1 16l-5.4-3.1"/></svg>
+          </button>
+          <button id="btn-hud-controls" class="icon-btn glass-surface" type="button" title="On-Screen Controls" aria-label="On-Screen Controls">
+            <!-- Steering/touch pad icon -->
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="4"/><path d="M7 12h4M9 10v4M15.5 11h.01M17.5 13h.01"/></svg>
+          </button>
+          <button id="btn-hud-recover" class="icon-btn glass-surface" type="button" title="Recover to Channel (E)" aria-label="Recover">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+          </button>
           <button id="btn-hud-lights" class="icon-btn glass-surface" type="button" title="Lights / Siren (L)" aria-label="Lights">
-            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
           </button>
-          <button id="btn-hud-horn" class="icon-btn glass-surface" type="button" title="Foghorn (H)" aria-label="Foghorn">
-            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11v2a1 1 0 0 0 1 1h3l6 4V6L7 10H4a1 1 0 0 0-1 1z"/><path d="M17 9a5 5 0 0 1 0 6"/></svg>
+          <button id="btn-hud-horn" class="icon-btn glass-surface" type="button" title="Marine Foghorn (H)" aria-label="Foghorn">
+            <!-- Distinct megaphone / airhorn silhouette -->
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4a1 1 0 0 0 1 1h2l9 4V5L7 9H5a1 1 0 0 0-1 1z"/><path d="M7 15l1.2 4.2a1 1 0 0 0 1 .8h1"/><path d="M19 9a4 4 0 0 1 0 6"/></svg>
           </button>
-          <button id="btn-hud-sound" class="icon-btn glass-surface" type="button" title="Toggle Audio" aria-label="Audio">
-            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+          <button id="btn-hud-sound" class="icon-btn glass-surface active" type="button" title="Toggle Audio" aria-label="Audio">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
           </button>
           <button id="btn-hud-pause" class="icon-btn glass-surface" type="button" title="Pause (Esc)" aria-label="Pause">
-            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M9 5v14M15 5v14"/></svg>
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 5v14M15 5v14"/></svg>
           </button>
         </div>
       </div>
 
-      <!-- Center Dynamic Event Banner / Toast -->
+      <!-- Transient Banners -->
       <div id="hud-banner" class="hud-banner hidden">
         <span id="hud-banner-text">RAPIDS ZONE</span>
       </div>
@@ -166,59 +181,59 @@
         <span class="combo-lbl" data-i18n="hud.combo">COMBO</span>
       </div>
 
-      <!-- Bottom Left: Live River Radar Minimap & Camera Strip -->
-      <div class="hud-bottom-left">
-        <div class="radar-wrap glass-surface">
-          <canvas id="radar-canvas" width="152" height="176"></canvas>
-          <div class="radar-label" id="hud-biome">EMERALD GORGE</div>
-        </div>
-        <div id="camera-strip" class="cam-strip glass-surface" role="group" aria-label="Camera Angles"></div>
-      </div>
-
-      <!-- Bottom Right: Speedometer Arc & Vessel Telemetry -->
-      <div class="hud-bottom-right glass-surface">
-        <div class="gauge-bars">
-          <div class="g-row">
-            <span data-i18n="hud.fuel">FUEL</span>
-            <div class="g-track"><i id="bar-fuel" class="fill-fuel"></i></div>
-            <b id="val-fuel-hud">100%</b>
-          </div>
-          <div class="g-row">
-            <span data-i18n="hud.hull">HULL</span>
-            <div class="g-track"><i id="bar-hull" class="fill-hull"></i></div>
-            <b id="val-hull-hud">100%</b>
-          </div>
-          <div class="g-row">
-            <span data-i18n="hud.boost">BOOST</span>
-            <div class="g-track"><i id="bar-boost" class="fill-boost"></i></div>
-            <b id="val-boost-hud">100%</b>
-          </div>
-        </div>
-        <div class="speedo-arc">
-          <svg viewBox="0 0 120 96" width="118" height="94">
-            <path d="M16 80 A 50 50 0 1 1 104 80" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="9" stroke-linecap="round"/>
-            <path id="speedo-progress" d="M16 80 A 50 50 0 1 1 104 80" fill="none" stroke="#22d3ee" stroke-width="9" stroke-linecap="round" stroke-dasharray="220" stroke-dashoffset="220"/>
-          </svg>
-          <div class="speedo-readout">
-            <span id="hud-speed">0</span>
-            <small data-i18n="hud.knots">KTS</small>
-          </div>
-        </div>
-      </div>
-
-      <!-- Subtle Bottom Center Controls Hint -->
-      <div id="hud-hint" class="hud-hint">W/S Throttle · A/D Steer · Shift Boost · C Cam · V Weather · H Horn · L Lights</div>
-
-      <!-- Touch Controls (shown only on coarse pointers / narrow touch viewports) -->
+      <!-- Touch / On-Screen Driving Pads (positioned cleanly ABOVE bottom bar so zero overlap!) -->
       <div class="touch-controls" id="touch-controls" aria-hidden="true">
         <div class="touch-cluster">
-          <button id="t-left" class="touch-btn">◀</button>
-          <button id="t-right" class="touch-btn">▶</button>
+          <button id="t-left" class="touch-btn" type="button" aria-label="Steer Left">◀</button>
+          <button id="t-right" class="touch-btn" type="button" aria-label="Steer Right">▶</button>
         </div>
         <div class="touch-cluster">
-          <button id="t-brake" class="touch-btn">▼</button>
-          <button id="t-gas" class="touch-btn primary">▲</button>
-          <button id="t-boost" class="touch-btn boost">⚡</button>
+          <button id="t-brake" class="touch-btn" type="button" aria-label="Reverse">▼</button>
+          <button id="t-gas" class="touch-btn primary" type="button" aria-label="Throttle">▲</button>
+          <button id="t-boost" class="touch-btn boost" type="button" aria-label="Nitro Boost">⚡</button>
+        </div>
+      </div>
+
+      <!-- Unified Responsive Bottom Dock (zero horizontal or vertical clipping at any viewport size!) -->
+      <div class="hud-bottom">
+        <div class="hud-bottom-left">
+          <div class="radar-wrap glass-surface">
+            <canvas id="radar-canvas" width="144" height="152"></canvas>
+            <div class="radar-label" id="hud-biome">EMERALD GORGE</div>
+          </div>
+          <div id="camera-strip" class="cam-strip glass-surface" role="group" aria-label="Camera Angles"></div>
+        </div>
+
+        <div id="hud-hint" class="hud-hint glass-surface">W/S Gas · A/D Steer · Shift Boost · F Driver · C Cam · E Recover · V Weather</div>
+
+        <div class="hud-bottom-right glass-surface">
+          <div class="gauge-bars">
+            <div class="g-row">
+              <span data-i18n="hud.fuel">FUEL</span>
+              <div class="g-track"><i id="bar-fuel" class="fill-fuel"></i></div>
+              <b id="val-fuel-hud">100%</b>
+            </div>
+            <div class="g-row">
+              <span data-i18n="hud.hull">HULL</span>
+              <div class="g-track"><i id="bar-hull" class="fill-hull"></i></div>
+              <b id="val-hull-hud">100%</b>
+            </div>
+            <div class="g-row">
+              <span data-i18n="hud.boost">BOOST</span>
+              <div class="g-track"><i id="bar-boost" class="fill-boost"></i></div>
+              <b id="val-boost-hud">100%</b>
+            </div>
+          </div>
+          <div class="speedo-arc">
+            <svg viewBox="0 0 120 96" class="speedo-svg">
+              <path d="M16 80 A 50 50 0 1 1 104 80" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="9" stroke-linecap="round"/>
+              <path id="speedo-progress" d="M16 80 A 50 50 0 1 1 104 80" fill="none" stroke="#22d3ee" stroke-width="9" stroke-linecap="round" stroke-dasharray="220" stroke-dashoffset="220"/>
+            </svg>
+            <div class="speedo-readout">
+              <span id="hud-speed">0</span>
+              <small data-i18n="hud.knots">KTS</small>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -231,11 +246,14 @@
           <div><kbd>W / S / ↑ / ↓</kbd><span data-i18n="modal.keyThrottle">Throttle / Reverse</span></div>
           <div><kbd>A / D / ← / →</kbd><span data-i18n="modal.keySteer">Steer Port / Starboard</span></div>
           <div><kbd>Shift / Space</kbd><span data-i18n="modal.keyBoost">Nitro Hydro-Boost</span></div>
-          <div><kbd>C</kbd><span data-i18n="modal.keyCam">Cycle 6 Cameras</span></div>
+          <div><kbd>F</kbd><span data-i18n="modal.keyDriver">Driver View (Helm)</span></div>
+          <div><kbd>C / 1–6</kbd><span data-i18n="modal.keyCam">Cycle 6 Cameras (1-6)</span></div>
+          <div><kbd>E</kbd><span data-i18n="modal.keyRecover">Recover to Channel</span></div>
           <div><kbd>V</kbd><span data-i18n="modal.keyWeather">Cycle Weather / Time</span></div>
           <div><kbd>H</kbd><span data-i18n="modal.keyHorn">Marine Foghorn</span></div>
           <div><kbd>L</kbd><span data-i18n="modal.keyLights">Searchlight / Siren</span></div>
           <div><kbd>R</kbd><span data-i18n="modal.keyReset">Quick Restart</span></div>
+          <div><kbd>Esc / P</kbd><span data-i18n="modal.keyPause">Pause Menu</span></div>
         </div>
         <div class="modal-actions">
           <button id="btn-resume" class="btn-primary" type="button" data-i18n="modal.resume">Resume</button>
