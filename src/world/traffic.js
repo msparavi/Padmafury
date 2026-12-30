@@ -2,12 +2,12 @@ import * as THREE from 'three';
 import { evaluateRiverWave } from './water.js';
 
 /**
- * Live Padma River Traffic:
- * - Double-Decker Passenger Launch (এম.ভি. পদ্মা) cruising the broad mid-delta channel
- * - Cross-river Ferry at Ferry Ghat Crossing (t = 0.48)
- * - River Tugboat crossing downstream (t = 0.79)
- * - Sailing Country Noukas gliding peacefully near shore
- * - 3 AI Rival Speedboats in Rival Race mode!
+ * Rich, Living Padma River Maritime Traffic (15 Active Moving Vessels + 3 Race Rivals!):
+ * - 2 Double-Decker Passenger Launches (এম.ভি. পদ্মা & এম.ভি. সুন্দরবন)
+ * - 3 Sand-Cargo Steel Bulkhead Barges (বালুবাহী বাল্কহেড)
+ * - 2 Cross-River Ro-Ro Ferries at Ferry Ghat Crossings (t = 0.48 & t = 0.83)
+ * - 2 River Tugboats
+ * - 6 Colorful Saffron-Sail Bengal Fishing Noukas
  */
 export function buildTrafficAndRivals(scene, river, assets) {
   const group = new THREE.Group();
@@ -17,85 +17,84 @@ export function buildTrafficAndRivals(scene, river, assets) {
   const traffic = [];
   const rivals = [];
 
-  // 1. Cross-River Ferry at Padma Ferry Ghat Crossing (t = 0.48)
-  const crossF = river.getSampleAt(river.landmarks.ferryCrossingT);
-  const ferryModel = assets.cloneNormalized('boat_ferry', { length: 16.5 });
-  if (ferryModel) {
-    ferryModel.position.set(crossF.x, -0.5, crossF.z);
-    group.add(ferryModel);
+  // 1. Two Cross-River Ro-Ro Ferries at Mawa Ghat (t=0.48) & Lower Delta Ghat (t=0.83)
+  [
+    { t: river.landmarks.ferryCrossingT, phase: 0.0, spd: 0.24 },
+    { t: 0.83, phase: 1.4, spd: 0.22 },
+  ].forEach((cfg) => {
+    const f = river.getSampleAt(cfg.t);
+    const m = assets.cloneNormalized('boat_ferry', { length: 16.5 });
+    if (!m) return;
+    m.position.set(f.x, -0.5, f.z);
+    group.add(m);
     traffic.push({
       kind: 'ferry',
-      mesh: ferryModel,
-      baseSample: crossF,
-      radius: 5.4,
-      phase: 0,
-      speed: 0.24,
+      mesh: m,
+      baseSample: f,
+      radius: 5.3,
+      phase: cfg.phase,
+      speed: cfg.spd,
       draft: -0.9,
-      x: crossF.x,
-      z: crossF.z,
+      x: f.x,
+      z: f.z,
       yaw: 0,
     });
+  });
+
+  // 2. Cross-Channel Tugboat near Whirlpool Narrows (t = 0.71)
+  {
+    const tugF = river.getSampleAt(0.68);
+    const tugModel = assets.cloneNormalized('boat_tugboat', { length: 11.6 });
+    if (tugModel) {
+      tugModel.position.set(tugF.x, -0.6, tugF.z);
+      group.add(tugModel);
+      traffic.push({
+        kind: 'tugboat',
+        mesh: tugModel,
+        baseSample: tugF,
+        radius: 3.9,
+        phase: 2.1,
+        speed: 0.27,
+        draft: -0.92,
+        x: tugF.x,
+        z: tugF.z,
+        yaw: 0,
+      });
+    }
   }
 
-  // 2. Downstream River Tugboat Crossing (t = 0.79)
-  const tugF = river.getSampleAt(0.79);
-  const tugModel = assets.cloneNormalized('boat_tugboat', { length: 11.8 });
-  if (tugModel) {
-    tugModel.position.set(tugF.x, -0.6, tugF.z);
-    group.add(tugModel);
-    traffic.push({
-      kind: 'tugboat',
-      mesh: tugModel,
-      baseSample: tugF,
-      radius: 4.0,
-      phase: 1.9,
-      speed: 0.28,
-      draft: -0.95,
-      x: tugF.x,
-      z: tugF.z,
-      yaw: 0,
-    });
-  }
+  // 3. Longitudinal Padma River Fleet: Launches, Sand Bulkhead Barges, Tugboat & Saffron-Sail Fishing Noukas!
+  const laneVessels = [
+    // Two iconic Bangladeshi Double-Decker Passenger Launches
+    { kind: 'launch', key: 'world_padma_launch', baseT: 0.24, minT: 0.14, maxT: 0.56, latFrac: 0.34, len: 22.0, rad: 5.0, spd: 0.0054, draft: -0.85 },
+    { kind: 'launch', key: 'world_padma_launch', baseT: 0.64, minT: 0.54, maxT: 0.94, latFrac: -0.32, len: 22.5, rad: 5.1, spd: 0.0050, draft: -0.85 },
+    // Three Sand-Cargo Steel Bulkhead Barges (বালুবাহী বাল্কহেড)
+    { kind: 'bulkhead', key: 'world_bulkhead', baseT: 0.13, minT: 0.09, maxT: 0.45, latFrac: -0.30, len: 17.5, rad: 3.8, spd: 0.0044, draft: -0.55 },
+    { kind: 'bulkhead', key: 'world_bulkhead', baseT: 0.42, minT: 0.34, maxT: 0.74, latFrac: 0.28, len: 18.0, rad: 3.9, spd: 0.0042, draft: -0.55 },
+    { kind: 'bulkhead', key: 'world_bulkhead', baseT: 0.76, minT: 0.64, maxT: 0.95, latFrac: 0.30, len: 17.5, rad: 3.8, spd: 0.0045, draft: -0.55 },
+    // Downstream Tugboat escort
+    { kind: 'patrol', key: 'boat_tugboat', baseT: 0.35, minT: 0.15, maxT: 0.88, latFrac: -0.36, len: 10.4, rad: 3.2, spd: 0.0072, draft: -0.65 },
+    // Six Traditional Saffron-Sail Bengal Fishing Noukas along scenic outer banks
+    { kind: 'nouka', key: 'world_fishing_nouka', baseT: 0.09, minT: 0.07, maxT: 0.42, latFrac: 0.52, len: 7.4, rad: 2.1, spd: 0.0038, draft: -0.32 },
+    { kind: 'nouka', key: 'world_fishing_nouka', baseT: 0.21, minT: 0.10, maxT: 0.55, latFrac: -0.52, len: 7.8, rad: 2.1, spd: 0.0041, draft: -0.32 },
+    { kind: 'nouka', key: 'world_fishing_nouka', baseT: 0.39, minT: 0.25, maxT: 0.72, latFrac: 0.54, len: 7.5, rad: 2.1, spd: 0.0036, draft: -0.32 },
+    { kind: 'nouka', key: 'world_fishing_nouka', baseT: 0.55, minT: 0.40, maxT: 0.86, latFrac: -0.50, len: 7.6, rad: 2.1, spd: 0.0040, draft: -0.32 },
+    { kind: 'nouka', key: 'world_fishing_nouka', baseT: 0.71, minT: 0.55, maxT: 0.94, latFrac: 0.50, len: 7.4, rad: 2.1, spd: 0.0037, draft: -0.32 },
+    { kind: 'nouka', key: 'boat_sail_nouka', baseT: 0.87, minT: 0.65, maxT: 0.96, latFrac: -0.48, len: 7.0, rad: 2.0, spd: 0.0042, draft: -0.35 },
+  ];
 
-  // 3. Iconic Bangladeshi Double-Decker Passenger Launch cruising the broad channel!
-  const launchF = river.getSampleAt(0.60);
-  const launchModel = assets.cloneNormalized('world_padma_launch', { length: 22.0 });
-  if (launchModel) {
-    group.add(launchModel);
-    traffic.push({
-      kind: 'launch',
-      mesh: launchModel,
-      baseT: 0.58,
-      t: 0.58,
-      minT: 0.50,
-      maxT: 0.93,
-      latFrac: 0.34,
-      speedT: 0.0052,
-      radius: 5.2,
-      draft: -0.85,
-      x: launchF.x,
-      z: launchF.z,
-      yaw: Math.atan2(launchF.tx, launchF.tz),
-    });
-  }
-
-  // 4. Ambient Sailing Country Noukas & River Cruisers along safe outer lanes
-  [
-    { key: 'boat_sail_nouka', baseT: 0.19, latFrac: -0.48, len: 6.8, rad: 2.1, spd: 0.0045, draft: -0.35 },
-    { key: 'boat_tugboat', baseT: 0.34, latFrac: 0.40, len: 10.2, rad: 3.3, spd: 0.0075, draft: -0.65 },
-    { key: 'boat_sail_nouka', baseT: 0.68, latFrac: -0.46, len: 7.2, rad: 2.1, spd: 0.0042, draft: -0.35 },
-  ].forEach((cfg) => {
+  laneVessels.forEach((cfg) => {
     const f = river.getSampleAt(cfg.baseT);
     const m = assets.cloneNormalized(cfg.key, { length: cfg.len });
     if (!m) return;
     group.add(m);
     traffic.push({
-      kind: 'patrol',
+      kind: cfg.kind,
       mesh: m,
       baseT: cfg.baseT,
       t: cfg.baseT,
-      minT: 0.10,
-      maxT: 0.92,
+      minT: cfg.minT,
+      maxT: cfg.maxT,
       latFrac: cfg.latFrac,
       speedT: cfg.spd,
       radius: cfg.rad,
@@ -106,7 +105,7 @@ export function buildTrafficAndRivals(scene, river, assets) {
     });
   });
 
-  // 5. 3 AI Rival Speedboats for Rival Race Mode!
+  // 4. 3 AI Rival Speedboats for Rival Race Mode!
   const rivalDefs = [
     { key: 'boat_aquajet', name: 'Tornado-RS', length: 4.3, latOffset: -7.5, baseSpeed: 32.5, draft: -0.26 },
     { key: 'boat_hydroplane', name: 'Tempest-9', length: 7.4, latOffset: 7.5, baseSpeed: 34.2, draft: -0.42 },
@@ -181,11 +180,11 @@ export function buildTrafficAndRivals(scene, river, assets) {
         const wh = evaluateRiverWave(tr.x, tr.z, time, f.rapids, waveScale);
         tr.mesh.position.set(tr.x, tr.draft + wh, tr.z);
         tr.mesh.rotation.order = 'YXZ';
-        const sway = tr.kind === 'launch' ? 0.018 : 0.045;
+        const sway = tr.kind === 'launch' || tr.kind === 'bulkhead' ? 0.016 : 0.05;
         tr.mesh.rotation.set(
           Math.sin(time * 1.9 + tr.baseT * 10) * sway,
           tr.yaw,
-          Math.cos(time * 1.6) * sway
+          Math.cos(time * 1.6 + tr.baseT * 7) * sway
         );
       }
     }
@@ -214,11 +213,15 @@ export function buildTrafficAndRivals(scene, river, assets) {
         rv.yaw = Math.atan2(f.tx, f.tz);
         const wh = evaluateRiverWave(rv.x, rv.z, time, f.rapids, waveScale);
         rv.mesh.position.set(rv.x, rv.draft + wh, rv.z);
-        rv.mesh.rotation.order = 'YXZ';
-        rv.mesh.rotation.set(-0.045, rv.yaw, (rv.targetLat - rv.lat) * -0.028);
+        trSafeRot(rv, time);
       }
     }
   };
 
   return { group, traffic, rivals, resetRivals, update };
+}
+
+function trSafeRot(rv) {
+  rv.mesh.rotation.order = 'YXZ';
+  rv.mesh.rotation.set(-0.045, rv.yaw, (rv.targetLat - rv.lat) * -0.028);
 }

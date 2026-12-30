@@ -70,6 +70,8 @@ export class HudManager {
       radarBottomSlot: document.getElementById('radar-bottom-slot'),
       touchLeftZone: document.getElementById('touch-left-zone'),
       touchRightZone: document.getElementById('touch-right-zone'),
+      btnTouchStyle: document.getElementById('btn-touch-style'),
+      lblTouchStyle: document.getElementById('lbl-touch-style'),
       steerWheelPad: document.getElementById('steer-wheel-pad'),
       steerNub: document.getElementById('steer-nub'),
       steerBtnPad: document.getElementById('steer-btn-pad'),
@@ -140,6 +142,23 @@ export class HudManager {
       ctx.arc(px, py, w.radius * scale, 0, Math.PI * 2);
       ctx.stroke();
     }
+
+    // Pre-bake Padma Sandbar Chars, Sand Dredgers & Channel Beacon Towers onto minimap!
+    for (const hz of this.river.boulders) {
+      const px = (hz.x - this.mapOriginX) * scale;
+      const py = (hz.z - this.mapOriginZ) * scale;
+      if (hz.kind === 'sandbar') {
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.78)';
+        ctx.beginPath();
+        ctx.arc(px, py, Math.max(2.2, hz.radius * scale * 0.9), 0, Math.PI * 2);
+        ctx.fill();
+      } else if (hz.kind === 'dredger' || hz.kind === 'tower') {
+        ctx.fillStyle = hz.kind === 'dredger' ? 'rgba(249, 115, 22, 0.85)' : 'rgba(56, 189, 248, 0.85)';
+        ctx.beginPath();
+        ctx.arc(px, py, 2.0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
   }
 
   setLoading(pct, label = '') {
@@ -174,6 +193,9 @@ export class HudManager {
     const isButtons = v.touchMode === 'buttons';
     this.el.steerWheelPad.classList.toggle('hidden', isButtons);
     this.el.steerBtnPad.classList.toggle('hidden', !isButtons);
+    if (this.el.lblTouchStyle) {
+      this.el.lblTouchStyle.textContent = isButtons ? this.t().hud.switchToWheel : this.t().hud.switchToPads;
+    }
 
     if (this.el.btnGas) {
       const autoGas = v.touchMode === 'autogas';
@@ -202,6 +224,7 @@ export class HudManager {
     markSeg('opt-touch-mode', v.touchMode);
     markSeg('opt-touch-vis', v.touchVisibility);
     markSeg('opt-assist', v.handlingAssist ? 'on' : 'off');
+    markSeg('opt-seat-height', v.driverSeatHigh ? 'high' : 'std');
     markSeg('opt-shake', String(v.cameraShake));
     markSeg('opt-lookahead', v.driverLookAhead ? 'on' : 'off');
 
@@ -602,9 +625,10 @@ export class HudManager {
     for (const tr of traffic) {
       const [px, py] = toScreen(tr.x, tr.z);
       if (px < -8 || px > W + 8 || py < -8 || py > H + 8) continue;
-      ctx.fillStyle = tr.kind === 'ferry' || tr.kind === 'tugboat' || tr.kind === 'launch' ? '#fb923c' : '#cbd5e1';
+      const major = tr.kind === 'ferry' || tr.kind === 'tugboat' || tr.kind === 'launch' || tr.kind === 'bulkhead';
+      ctx.fillStyle = major ? '#fb923c' : '#cbd5e1';
       ctx.beginPath();
-      ctx.arc(px, py, tr.kind === 'ferry' || tr.kind === 'launch' ? 3.8 : 2.4, 0, Math.PI * 2);
+      ctx.arc(px, py, tr.kind === 'ferry' || tr.kind === 'launch' || tr.kind === 'bulkhead' ? 3.8 : 2.4, 0, Math.PI * 2);
       ctx.fill();
     }
 

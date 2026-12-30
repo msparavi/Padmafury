@@ -903,10 +903,41 @@ html, body, #app {
   margin-top: 2px;
 }
 
-/* --- Touch Thumb Zones & Virtual Analog Steering Wheel --- */
+/* --- Touch Thumb Zones: Default Left/Right Pads + Optional Analog Wheel --- */
 .touch-zone {
   pointer-events: auto;
   flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.touch-zone.touch-pedals {
+  flex-direction: row;
+  align-items: flex-end;
+}
+
+.touch-style-btn {
+  appearance: none;
+  border: 1px solid rgba(34, 211, 238, 0.42);
+  color: var(--accent-cyan);
+  font-family: var(--font-display);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  min-height: 26px;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 0.14s ease, transform 0.12s ease;
+}
+
+.touch-style-btn:hover,
+.touch-style-btn:active {
+  background: rgba(34, 211, 238, 0.24);
+  color: #fff;
 }
 
 .steer-wheel-pad {
@@ -947,15 +978,15 @@ html, body, #app {
 .touch-cluster, .touch-pedals {
   display: flex;
   align-items: flex-end;
-  gap: 7px;
+  gap: 8px;
 }
 
 .touch-btn {
   width: 52px;
   height: 52px;
   border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.26);
-  background: rgba(8, 22, 34, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(8, 22, 34, 0.80);
   color: #fff;
   font-size: 1.08rem;
   font-weight: 700;
@@ -966,6 +997,14 @@ html, body, #app {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+.touch-btn.steer-pad-btn {
+  width: 56px;
+  height: 56px;
+  border-color: rgba(34, 211, 238, 0.55);
+  background: rgba(10, 30, 46, 0.84);
+  font-size: 1.16rem;
 }
 
 .touch-btn:active, .touch-btn.held {

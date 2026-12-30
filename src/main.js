@@ -552,6 +552,9 @@ class PadmaFuryApp {
   startVoyage() {
     this.audio.unlock();
     this.closeOverlays();
+    if (this.appState === 'menu' && this.marinaHelmPreview) {
+      this.cameraMode = 'cockpit';
+    }
     this.marinaHelmPreview = false;
 
     const def = this._getBoatDef(this.selectedBoatId);
@@ -641,10 +644,13 @@ class PadmaFuryApp {
     this.closeOverlays();
     this.appState = 'menu';
     this.marinaHelmPreview = false;
+    this.cameraMode = 'chase';
+    this.prevNonDriverCam = 'chase';
     this.fx?.resetWake();
     this.trafficSys?.resetRivals(false);
     this.physics.reset(this._getBoatDef(this.selectedBoatId));
     this._syncHullAndCockpitVisibility();
+    this.hud.setCameraActive(this.cameraMode);
     this.hud.updateRecordBadge(this.selectedMode);
     this.hud.updateTranslations(this.selectedBoatId, this.selectedMode, this.selectedWeather, false);
     this.hud.updateScreens('menu');
@@ -727,6 +733,10 @@ class PadmaFuryApp {
     bindSeg('opt-touch-mode', (v) => this.settings.set('touchMode', v));
     bindSeg('opt-touch-vis', (v) => this.settings.set('touchVisibility', v));
     bindSeg('opt-assist', (v) => this.settings.set('handlingAssist', v === 'on'));
+    bindSeg('opt-seat-height', (v) => {
+      this.settings.set('driverSeatHigh', v === 'high');
+      this.needsStaticRender = true;
+    });
     bindSeg('opt-shake', (v) => this.settings.set('cameraShake', parseFloat(v)));
     bindSeg('opt-lookahead', (v) => this.settings.set('driverLookAhead', v === 'on'));
 
@@ -917,6 +927,22 @@ class PadmaFuryApp {
     document.getElementById('btn-lang')?.addEventListener('click', () => {
       this.hud.lang = this.hud.lang === 'en' ? 'bn' : 'en';
       this._refreshSelectors();
+    });
+
+    // 1-Tap In-Game Steering Switcher: Classic Left/Right Buttons <-> Analog Wheel!
+    document.getElementById('btn-touch-style')?.addEventListener('click', () => {
+      this.audio.unlock();
+      const cur = this.settings.values.touchMode;
+      const next = cur === 'buttons' ? 'joystick' : 'buttons';
+      this.settings.set('touchMode', next);
+      this.touch.steerBtn = 0;
+      this.touch.analogSteer = 0;
+      this.touch.analogActive = false;
+      this.hud.setSteerNubVisual(0);
+      this.hud.syncSettingsModalUI();
+      this.hud.syncLayoutFromSettings();
+      const msg = next === 'buttons' ? this.hud.t().hud.steerModePads : this.hud.t().hud.steerModeWheel;
+      this.hud.showBanner(msg, 1.15);
     });
 
     // Virtual Proportional Analog Steering Wheel / Stick!
@@ -1258,7 +1284,18 @@ class PadmaFuryApp {
       this.trafficSys?.update(this.worldTime, dt, weather.waveScale, false, 0, 0);
       this.landmarks?.update(this.worldTime, dt, 0, weather, weather.waveScale, this.physics.z);
       this.wildlife?.update(this.worldTime, dt);
-      this.cockpit.update(dt, this.marinaHelmPreview, this.physics, this.game, weather, gNext, this.worldTime, this.settings);
+      this.cockpit.update(
+        dt,
+        this.marinaHelmPreview,
+        this.physics,
+        this.game,
+        weather,
+        gNext,
+        this.worldTime,
+        this.settings,
+        this.trafficSys?.traffic || null,
+        this.river.boulders
+      );
     } else if (this.appState === 'playing') {
       this.game.elapsed += dt;
       if (this.game.mode === 'timetrial') this.game.timeLeft -= dt;
@@ -1322,7 +1359,18 @@ class PadmaFuryApp {
         this.activeQualityTier
       );
 
-      this.cockpit.update(dt, this.cameraMode === 'cockpit', this.physics, this.game, weather, gNext, this.worldTime, this.settings);
+      this.cockpit.update(
+        dt,
+        this.cameraMode === 'cockpit',
+        this.physics,
+        this.game,
+        weather,
+        gNext,
+        this.worldTime,
+        this.settings,
+        trafficList,
+        this.river.boulders
+      );
     } else if (this.appState === 'results') {
       const wh = evaluateRiverWave(this.physics.x, this.physics.z, this.worldTime, 0.2, weather.waveScale);
       this.boatRoot.position.y = wh;

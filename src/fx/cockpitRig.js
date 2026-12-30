@@ -173,7 +173,7 @@ export class CockpitRig {
     this.prevBoatVy = 0;
   }
 
-  update(dt, active, physics, gameState, weather, nextGate, worldTime, settings) {
+  update(dt, active, physics, gameState, weather, nextGate, worldTime, settings, trafficList = null, riverHazards = null) {
     this.root.visible = active;
     if (!active || !physics.boat) {
       if (this.glassMesh.visible) this.glassMesh.visible = false;
@@ -183,10 +183,10 @@ export class CockpitRig {
     const rig = this.rigs.get(physics.boat.id);
     const dc = physics.boat.driverCam || {};
 
-    // 1. Smoothly animate bespoke 3D Steering Wheel / Hydro-Yoke / Handlebars / Sampan Tiller!
+    // 1. Smoothly animate bespoke 3D Steering Wheel / Hydro-Yoke / Handlebars / Sampan Tiller + 3D Pilot Hands!
     if (rig && rig.steerNode) {
       const targetSteer = physics.steerState * (dc.steerRatio ?? 1.15);
-      this.steerAngle = THREE.MathUtils.lerp(this.steerAngle, targetSteer, Math.min(1, dt * 14));
+      this.steerAngle = THREE.MathUtils.lerp(this.steerAngle, targetSteer, Math.min(1, dt * 15));
       rig.steerNode.quaternion.copy(rig.baseSteerQuat);
       if (dc.steerAxis === 'y') {
         rig.steerNode.rotateY(this.steerAngle);
@@ -226,7 +226,7 @@ export class CockpitRig {
         const gCtx = this.glassCtx;
         gCtx.clearRect(0, 0, 384, 192);
         const dropCount = raining ? 34 : Math.floor(this.screenSplash * 24);
-        const alpha = raining ? 0.28 : this.screenSplash * 0.36;
+        const alpha = raining ? 0.24 : this.screenSplash * 0.32;
         gCtx.fillStyle = `rgba(218, 244, 255, ${alpha.toFixed(2)})`;
         for (let i = 0; i < dropCount; i++) {
           const d = this.rainDrops[i];
@@ -246,68 +246,75 @@ export class CockpitRig {
       this.glassMesh.visible = false;
     }
 
-    // 5. Update Diegetic Marine Instrument Cluster (~15 Hz -> crisp & super lightweight!)
+    // 5. Update Diegetic Marine Instrument Cluster + Forward Proximity Radar (~15 Hz)
     this.dashTimer += dt;
     if (this.dashTimer >= 0.066) {
       this.dashTimer = 0;
-      this._drawDashboard(physics, gameState, nextGate, settings);
+      this._drawDashboard(physics, gameState, nextGate, settings, trafficList, riverHazards);
     }
   }
 
   /**
-   * Computes silky-smooth, horizon-stabilized 1st-person Driver Camera pose directly from boatRoot.
+   * Computes silky-smooth, world-horizon pitch-stabilized 1st-person Driver Camera pose.
+   * Keeps the driver's gaze locked onto the forward river channel even when high-speed planing
+   * or nitro boost pitches the boat bow upward, while framing the 3D wheel & pilot hands cleanly below!
    */
   applyDriverCamera(dt, physics, worldTime, settings, isDraggingFreeLook) {
-    const dc = physics.boat?.driverCam || { eyeX: 0, eyeY: 1.15, eyeZ: -0.32, lookDrop: 1.1, horizonLock: 0.35, leanAmount: 0.08 };
+    const dc = physics.boat?.driverCam || { eyeX: 0, eyeY: 1.24, eyeZ: -0.56, lookWorldY: 0.42, horizonLock: 0.42, leanAmount: 0.08 };
     const shakeScale = settings?.values?.cameraShake ?? 0.7;
     const lookAheadOn = settings?.values?.driverLookAhead !== false;
+    const seatExtra = settings?.values?.driverSeatHigh ? 0.18 : 0.0;
 
     // Seat vertical spring-damper absorbs landing impacts & chop smoothly (zero jitter!)
     const dvY = (physics.vy - this.prevBoatVy) / Math.max(0.004, dt);
     this.prevBoatVy = physics.vy;
-    const impulse = THREE.MathUtils.clamp(-dvY * 0.0018, -0.10, 0.10) * shakeScale;
-    this.headHeaveVel += (impulse - this.headHeave * 26.0 - this.headHeaveVel * 8.5) * dt;
-    this.headHeave = THREE.MathUtils.clamp(this.headHeave + this.headHeaveVel * dt, -0.14, 0.12);
+    const impulse = THREE.MathUtils.clamp(-dvY * 0.0016, -0.09, 0.09) * shakeScale;
+    this.headHeaveVel += (impulse - this.headHeave * 26.0 - this.headHeaveVel * 9.0) * dt;
+    this.headHeave = THREE.MathUtils.clamp(this.headHeave + this.headHeaveVel * dt, -0.11, 0.11);
 
     // Smooth harmonic engine/wave breathing (pure continuous sine, zero Math.random!)
     const speedRatio = Math.min(1.2, Math.hypot(physics.vx, physics.vz) / 42);
-    const humY = Math.sin(worldTime * (11 + speedRatio * 14)) * 0.0022 * speedRatio * shakeScale;
-    const swayX = Math.cos(worldTime * 2.4) * 0.004 * shakeScale;
+    const humY = Math.sin(worldTime * (11 + speedRatio * 14)) * 0.0018 * speedRatio * shakeScale;
+    const swayX = Math.cos(worldTime * 2.4) * 0.0035 * shakeScale;
 
     // G-force lateral lean into cornering + apex look-ahead yaw
-    const targetLat = THREE.MathUtils.clamp(physics.steerState * (dc.leanAmount ?? 0.08), -0.18, 0.18);
+    const targetLat = THREE.MathUtils.clamp(physics.steerState * (dc.leanAmount ?? 0.08), -0.16, 0.16);
     this.headLateral = THREE.MathUtils.lerp(this.headLateral, targetLat, Math.min(1, dt * 7.5));
 
-    const targetLookYaw = lookAheadOn ? physics.steerState * 0.15 + physics.angVel * 0.045 : 0;
-    this.headLookYaw = THREE.MathUtils.lerp(this.headLookYaw, targetLookYaw, Math.min(1, dt * 6.8));
+    const targetLookYaw = lookAheadOn ? physics.steerState * 0.16 + physics.angVel * 0.048 : 0;
+    this.headLookYaw = THREE.MathUtils.lerp(this.headLookYaw, targetLookYaw, Math.min(1, dt * 7.2));
 
     if (!isDraggingFreeLook) {
       this.freeLookYaw = THREE.MathUtils.lerp(this.freeLookYaw, 0, Math.min(1, dt * 7.0));
       this.freeLookPitch = THREE.MathUtils.lerp(this.freeLookPitch, 0, Math.min(1, dt * 7.0));
     }
 
-    // Ensure boatRoot world matrix is current before transforming eye & look target!
+    // Ensure boatRoot world matrix is current before transforming eye position
     this.boatRoot.updateMatrixWorld(true);
 
     this._localEye.set(
       (dc.eyeX || 0) + this.headLateral + swayX,
-      dc.eyeY + this.headHeave + humY,
+      dc.eyeY + seatExtra + this.headHeave + humY,
       dc.eyeZ
     );
+    this._worldEye.copy(this._localEye).applyMatrix4(this.boatRoot.matrixWorld);
 
+    // World-horizon pitch stabilization: driver naturally keeps eyes on the river channel 34m ahead
+    // instead of staring up into the clouds when planing lift pitches the bow upward!
     const totalYaw = this.headLookYaw + this.freeLookYaw;
-    const lookDist = 26.0;
-    this._localLook.set(
-      this._localEye.x + Math.sin(totalYaw) * lookDist,
-      dc.eyeY - (dc.lookDrop ?? 1.1) + Math.sin(this.freeLookPitch) * 10.0,
-      dc.eyeZ + Math.cos(totalYaw) * lookDist
+    const worldGazeYaw = physics.yaw + totalYaw;
+    const lookDist = 34.0;
+    const targetPitchTransfer = THREE.MathUtils.clamp(-physics.pitch * 1.5, -0.45, 0.55);
+    this.headPitch = THREE.MathUtils.lerp(this.headPitch, targetPitchTransfer, Math.min(1, dt * 9.0));
+
+    this._worldLook.set(
+      this._worldEye.x + Math.sin(worldGazeYaw) * lookDist,
+      physics.y * 0.62 + (dc.lookWorldY ?? 0.42) + seatExtra * 0.72 + this.headPitch + Math.sin(this.freeLookPitch) * 11.5,
+      this._worldEye.z + Math.cos(worldGazeYaw) * lookDist
     );
 
-    this._worldEye.copy(this._localEye).applyMatrix4(this.boatRoot.matrixWorld);
-    this._worldLook.copy(this._localLook).applyMatrix4(this.boatRoot.matrixWorld);
-
     // Smooth impact tremor using continuous phase waves instead of white noise
-    const imp = physics.screenShake * 0.16 * shakeScale;
+    const imp = physics.screenShake * 0.14 * shakeScale;
     if (imp > 0.001) {
       this._worldEye.x += Math.sin(worldTime * 43.0) * imp;
       this._worldEye.y += Math.cos(worldTime * 51.0) * imp;
@@ -318,13 +325,65 @@ export class CockpitRig {
     this.camera.lookAt(this._worldLook);
 
     // Natural inner-ear horizon stabilization vs boat hull banking
-    const horizonLock = dc.horizonLock ?? 0.35;
+    const horizonLock = dc.horizonLock ?? 0.42;
     const desiredCamRoll = -physics.roll * (1.0 - horizonLock);
     this.headRoll = THREE.MathUtils.lerp(this.headRoll, desiredCamRoll, Math.min(1, dt * 10.5));
     this.camera.rotateZ(this.headRoll);
   }
 
-  _drawDashboard(physics, gameState, nextGate, settings) {
+  _drawForwardRadarStrip(ctx, physics, trafficList, riverHazards, x, y, w, h) {
+    ctx.fillStyle = 'rgba(4, 15, 26, 0.85)';
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(x, y, w, h);
+
+    // Center bow tick
+    const midX = x + w * 0.5;
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.beginPath();
+    ctx.moveTo(midX, y);
+    ctx.lineTo(midX, y + h);
+    ctx.stroke();
+
+    const fwdX = Math.sin(physics.yaw);
+    const fwdZ = Math.cos(physics.yaw);
+    // Screen RIGHT corresponds to starboard (-portX, -portZ)
+    const rightX = -Math.cos(physics.yaw);
+    const rightZ = Math.sin(physics.yaw);
+    const maxAhead = 145;
+    const maxLat = 48;
+
+    const plotBlip = (wx, wz, color, r) => {
+      const dx = wx - physics.x;
+      const dz = wz - physics.z;
+      const ahead = dx * fwdX + dz * fwdZ;
+      if (ahead < 3 || ahead > maxAhead) return;
+      const lat = dx * rightX + dz * rightZ;
+      if (Math.abs(lat) > maxLat) return;
+      const bx = midX + (lat / maxLat) * (w * 0.46);
+      const by = y + h - 3 - (ahead / maxAhead) * (h - 6);
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(bx, by, r, 0, Math.PI * 2);
+      ctx.fill();
+    };
+
+    if (riverHazards) {
+      for (const hz of riverHazards) {
+        const col = hz.kind === 'sandbar' ? '#fbbf24' : hz.kind === 'dredger' ? '#f97316' : '#38bdf8';
+        plotBlip(hz.x, hz.z, col, hz.kind === 'sandbar' ? 3.2 : 2.5);
+      }
+    }
+    if (trafficList) {
+      for (const tr of trafficList) {
+        const big = tr.kind === 'launch' || tr.kind === 'ferry' || tr.kind === 'bulkhead';
+        plotBlip(tr.x, tr.z, big ? '#ef4444' : '#e2e8f0', big ? 3.4 : 2.3);
+      }
+    }
+  }
+
+  _drawDashboard(physics, gameState, nextGate, settings, trafficList, riverHazards) {
     const ctx = this.dashCtx;
     const W = 512;
     const H = 176;
@@ -384,14 +443,17 @@ export class CockpitRig {
       ctx.fill();
       ctx.restore();
 
+      // Forward River Sonar Strip above Speed
+      this._drawForwardRadarStrip(ctx, physics, trafficList, riverHazards, 186, 16, 148, 24);
+
       // Center Speed & Gate
       ctx.fillStyle = '#fef3c7';
-      ctx.font = 'bold 50px system-ui, sans-serif';
+      ctx.font = 'bold 48px system-ui, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(String(speedVal), 262, 98);
+      ctx.fillText(String(speedVal), 260, 104);
       ctx.fillStyle = '#fbbf24';
-      ctx.font = 'bold 16px system-ui, sans-serif';
-      ctx.fillText(unitLbl, 262, 126);
+      ctx.font = 'bold 15px system-ui, sans-serif';
+      ctx.fillText(unitLbl, 260, 130);
 
       // Right Fuel/Hull & Gate Distance
       ctx.textAlign = 'left';
@@ -410,34 +472,31 @@ export class CockpitRig {
       return;
     }
 
-    // Top RPM / Shift LED bar for racing/sport/patrol/analog helms
-    const leds = 14;
-    const activeLeds = Math.round(speedFrac * leds);
-    for (let i = 0; i < leds; i++) {
-      const lx = 152 + i * 15;
-      ctx.fillStyle =
-        i >= activeLeds
-          ? 'rgba(255,255,255,0.08)'
-          : i > 10
-          ? '#ef4444'
-          : i > 6
-          ? '#f59e0b'
-          : '#22c55e';
-      ctx.fillRect(lx, 12, 11, 8);
+    // Forward River Proximity Radar Strip at top center of MFD (shows Launches/Chars/Dredgers ahead!)
+    this._drawForwardRadarStrip(ctx, physics, trafficList, riverHazards, 174, 10, 164, 24);
+
+    // Side RPM / Shift LEDs flanking the forward radar strip
+    const sideLeds = 4;
+    const activeSide = Math.round(speedFrac * sideLeds);
+    for (let i = 0; i < sideLeds; i++) {
+      const col = i >= activeSide ? 'rgba(255,255,255,0.08)' : i === 3 ? '#ef4444' : i === 2 ? '#f59e0b' : '#22c55e';
+      ctx.fillStyle = col;
+      ctx.fillRect(114 + i * 13, 16, 10, 10);
+      ctx.fillRect(388 - i * 13, 16, 10, 10);
     }
 
     // Center Speedometer Arc
     const cx = W * 0.5;
-    const cy = H * 0.74;
+    const cy = H * 0.76;
     ctx.beginPath();
-    ctx.arc(cx, cy, 56, Math.PI * 0.85, Math.PI * 2.15);
+    ctx.arc(cx, cy, 54, Math.PI * 0.85, Math.PI * 2.15);
     ctx.strokeStyle = 'rgba(255,255,255,0.14)';
     ctx.lineWidth = 11;
     ctx.lineCap = 'round';
     ctx.stroke();
 
     ctx.beginPath();
-    ctx.arc(cx, cy, 56, Math.PI * 0.85, Math.PI * (0.85 + speedFrac * 1.3));
+    ctx.arc(cx, cy, 54, Math.PI * 0.85, Math.PI * (0.85 + speedFrac * 1.3));
     ctx.strokeStyle = physics.boosting ? '#fbbf24' : theme.ring;
     ctx.lineWidth = 11;
     ctx.stroke();
@@ -466,11 +525,11 @@ export class CockpitRig {
     };
 
     const hullPct = (physics.hull / Math.max(1, physics.maxHull)) * 100;
-    drawMiniBar(24, 54, 'FUEL', physics.fuel, '#f59e0b');
-    drawMiniBar(24, 116, 'HULL', hullPct, hullPct < 30 ? '#ef4444' : '#22c55e');
+    drawMiniBar(24, 56, 'FUEL', physics.fuel, '#f59e0b');
+    drawMiniBar(24, 118, 'HULL', hullPct, hullPct < 30 ? '#ef4444' : '#22c55e');
 
     // Right Gauge: BOOST + Dynamic Waypoint Arrow & Next Gate Distance
-    drawMiniBar(356, 54, 'BOOST', physics.boost, physics.boosting ? '#fbbf24' : '#22d3ee');
+    drawMiniBar(356, 56, 'BOOST', physics.boost, physics.boosting ? '#fbbf24' : '#22d3ee');
 
     ctx.textAlign = 'left';
     ctx.fillStyle = 'rgba(226,238,248,0.78)';

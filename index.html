@@ -208,24 +208,27 @@
           </div>
           <div id="camera-strip" class="cam-strip glass-surface" role="group" aria-label="Camera Angles"></div>
 
-          <!-- Touch Left-Thumb Steering Zone -->
+          <!-- Touch Left-Thumb Steering Zone (Defaults to Classic Left/Right Pads + 1-Tap Switch to Analog Wheel!) -->
           <div id="touch-left-zone" class="touch-zone hidden">
-            <!-- Smooth Proportional Analog Steering Wheel / Joystick -->
-            <div id="steer-wheel-pad" class="steer-wheel-pad glass-surface" role="slider" aria-label="Analog Steering Wheel" aria-valuemin="-100" aria-valuemax="100" aria-valuenow="0">
+            <button id="btn-touch-style" class="touch-style-btn glass-surface" type="button" title="Switch Left/Right Pads or Analog Wheel">
+              <span id="lbl-touch-style">◎ Wheel</span>
+            </button>
+            <!-- Classic Left/Right Steer Buttons (DEFAULT) -->
+            <div id="steer-btn-pad" class="touch-cluster">
+              <button id="t-left" class="touch-btn steer-pad-btn" type="button" aria-label="Steer Left">◀</button>
+              <button id="t-right" class="touch-btn steer-pad-btn" type="button" aria-label="Steer Right">▶</button>
+            </div>
+            <!-- Optional Smooth Proportional Analog Steering Wheel / Joystick -->
+            <div id="steer-wheel-pad" class="steer-wheel-pad glass-surface hidden" role="slider" aria-label="Analog Steering Wheel" aria-valuemin="-100" aria-valuemax="100" aria-valuenow="0">
               <div class="steer-ring"></div>
               <div id="steer-nub" class="steer-nub">
                 <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="8"/><path d="M12 4v6M5.2 15.5l5.3-3M18.8 15.5l-5.3-3"/></svg>
               </div>
             </div>
-            <!-- Classic Left/Right Steer Buttons -->
-            <div id="steer-btn-pad" class="touch-cluster hidden">
-              <button id="t-left" class="touch-btn" type="button" aria-label="Steer Left">◀</button>
-              <button id="t-right" class="touch-btn" type="button" aria-label="Steer Right">▶</button>
-            </div>
           </div>
         </div>
 
-        <div id="hud-hint" class="hud-hint glass-surface">W/S Gas · A/D Steer · Shift Boost · F Driver POV · C Cam · E Recover · O Options</div>
+        <div id="hud-hint" class="hud-hint glass-surface">W/S Gas · A/D or ←/→ Steer · Shift Boost · F Driver POV · C Cam · E Recover · O Options</div>
 
         <!-- Telemetry Gauges & Speedometer (auto-compacts cleanly in center when touch controls active!) -->
         <div class="hud-telemetry glass-surface">
@@ -316,11 +319,11 @@
           <div class="set-group">
             <h3 data-i18n="settings.secControls">Controls &amp; Handling</h3>
             <div class="set-row">
-              <label data-i18n="settings.touchMode">Touch Steering</label>
+              <label data-i18n="settings.touchMode">Steering Control</label>
               <div class="seg-control" id="opt-touch-mode">
+                <button type="button" data-val="buttons" data-i18n="settings.tmButtons">Left / Right</button>
                 <button type="button" data-val="joystick" data-i18n="settings.tmJoystick">Analog Wheel</button>
                 <button type="button" data-val="autogas" data-i18n="settings.tmAutogas">Auto-Gas</button>
-                <button type="button" data-val="buttons" data-i18n="settings.tmButtons">Pads</button>
               </div>
             </div>
             <div class="set-row">
@@ -347,6 +350,13 @@
           <!-- 3. Driver POV & Camera -->
           <div class="set-group">
             <h3 data-i18n="settings.secCamera">Driver POV &amp; Camera</h3>
+            <div class="set-row">
+              <label data-i18n="settings.seatHeight">Driver Seat View</label>
+              <div class="seg-control" id="opt-seat-height">
+                <button type="button" data-val="std" data-i18n="settings.seatStd">Panoramic</button>
+                <button type="button" data-val="high" data-i18n="settings.seatHigh">High Vantage</button>
+              </div>
+            </div>
             <div class="set-row">
               <label for="opt-fov"><span data-i18n="settings.fov">Camera FOV Offset</span> <b id="lbl-fov">+0°</b></label>
               <input id="opt-fov" type="range" min="-8" max="12" step="1" value="0" />

@@ -126,9 +126,9 @@ export class BoatPhysics {
 
     this.throttleState += (rawThrottle - this.throttleState) * Math.min(1, safeDt * 8.5);
 
-    const baseResp = b.steerResponse || 8.5;
-    // Fast smooth auto-centering when releasing steering, progressive build-up when turning in!
-    const steerRate = Math.abs(targetSteer) < Math.abs(this.steerState) ? baseResp * 1.45 : baseResp;
+    const baseResp = (b.steerResponse || 11.5) * (input.analogSteer ? 0.88 : 1.18);
+    // Crisp immediate turn-in for classic Left/Right steering & fast auto-centering on release!
+    const steerRate = Math.abs(targetSteer) < Math.abs(this.steerState) ? baseResp * 1.55 : baseResp;
     this.steerState += (targetSteer - this.steerState) * Math.min(1, safeDt * steerRate);
 
     const throttle = this.throttleState;
@@ -173,8 +173,8 @@ export class BoatPhysics {
 
     // Speed-sensitive steering curve: nimble low-speed pivot, composed high-speed stability!
     const lowPivot = b.lowSpeedPivot ?? 0.28;
-    const speedNorm = Math.min(1.0, Math.abs(vFwd) / 14.0);
-    const highSpeedTaper = 1.0 - Math.max(0, (Math.abs(vFwd) - 34) / 60) * 0.18;
+    const speedNorm = Math.min(1.0, Math.abs(vFwd) / 13.0);
+    const highSpeedTaper = 1.0 - Math.max(0, (Math.abs(vFwd) - 36) / 62) * 0.16;
     const speedFactor = (lowPivot + (1.0 - lowPivot) * speedNorm) * highSpeedTaper;
     const dirSign = vFwd < -2.0 ? -1 : 1;
 
@@ -186,7 +186,7 @@ export class BoatPhysics {
       targetAngVel += flowCross * 0.42;
     }
 
-    const yawDamp = assistOn ? 9.2 : 7.4;
+    const yawDamp = (assistOn ? 11.4 : 9.2) * (input.analogSteer ? 0.9 : 1.12);
     this.angVel += (targetAngVel - this.angVel) * Math.min(1, safeDt * yawDamp);
     this.yaw += this.angVel * safeDt;
 
@@ -382,7 +382,7 @@ export class BoatPhysics {
       const dx = this.x - tr.x;
       const dz = this.z - tr.z;
       const dist = Math.hypot(dx, dz);
-      if ((tr.kind === 'ferry' || tr.kind === 'tugboat' || tr.kind === 'launch') && dist < 48) {
+      if ((tr.kind === 'ferry' || tr.kind === 'tugboat' || tr.kind === 'launch' || tr.kind === 'bulkhead') && dist < 50) {
         this.nearFerry = true;
       }
       const minD = tr.radius * 0.88 + b.collisionRadius;

@@ -326,41 +326,66 @@ export class RiverWorldData {
   }
 
   _generateRiverBoulders() {
-    const boulders = [];
+    const obstacles = [];
     let seed = 133742;
     const rand = () => {
       seed = (seed * 16807) % 2147483647;
       return (seed - 1) / 2147483646;
     };
 
-    const count = 34;
-    for (let i = 0; i < count; i++) {
-      const t = 0.12 + (i / count) * 0.80 + (rand() - 0.5) * 0.012;
+    const tryAdd = (t, latFrac, radius, kind) => {
       const f = this.getSampleAt(t);
-      const side = rand() > 0.5 ? 1 : -1;
-      // Keep boulders mostly flanking edges so central racing line stays exciting & fair
-      const latFrac = side * (0.38 + rand() * 0.36);
       const x = f.x + f.rx * latFrac * f.halfWidth;
       const z = f.z + f.rz * latFrac * f.halfWidth;
-      const radius = 2.4 + rand() * 2.2;
-
-      const clearGate = this.gates.every((g) => Math.hypot(x - g.x, z - g.z) > 19 + radius);
-      const clearRamp = this.ramps.every((r) => Math.hypot(x - r.x, z - r.z) > 20 + radius);
+      const clearGate = this.gates.every((g) => Math.hypot(x - g.x, z - g.z) > 18 + radius);
+      const clearRamp = this.ramps.every((r) => Math.hypot(x - r.x, z - r.z) > 19 + radius);
       const clearWhirl = this.whirlpools.every((w) => Math.hypot(x - w.x, z - w.z) > w.radius + radius + 5);
-      const clearFerry = Math.abs(t - 0.48) > 0.032;
-      const clearBridges = Math.abs(t - 0.30) > 0.025 && Math.abs(t - 0.62) > 0.025;
-      if (!clearGate || !clearRamp || !clearWhirl || !clearFerry || !clearBridges) continue;
+      const clearFerry = Math.abs(t - 0.48) > 0.028 && Math.abs(t - 0.83) > 0.024;
+      const clearBridges = Math.abs(t - 0.30) > 0.022 && Math.abs(t - 0.62) > 0.022;
+      const clearOther = obstacles.every((o) => Math.hypot(x - o.x, z - o.z) > o.radius + radius + 9);
+      if (!clearGate || !clearRamp || !clearWhirl || !clearFerry || !clearBridges || !clearOther) return;
 
-      const variants = ['mossy1', 'mossy2', 'lime1', 'lime2'];
-      boulders.push({
+      obstacles.push({
+        t,
         x,
         z,
         radius,
-        visualHeight: radius * (0.85 + rand() * 0.45),
+        kind,
+        rapids: f.rapids,
+        yaw: Math.atan2(f.tx, f.tz) + (rand() - 0.5) * 0.35,
         rotY: rand() * Math.PI * 2,
-        variant: variants[Math.floor(rand() * variants.length)],
       });
-    }
-    return boulders;
+    };
+
+    // 1. Alluvial Padma Sandbar Chars (চর) with Kashful reeds & warning pennants
+    [
+      [0.145, -0.44], [0.265, 0.46], [0.375, -0.42], [0.535, 0.44],
+      [0.665, -0.40], [0.765, 0.45], [0.885, -0.42],
+    ].forEach(([t, lf]) => tryAdd(t, lf, 5.2, 'sandbar'));
+
+    // 2. Anchored Industrial Padma Sand Dredgers + Floating Suction Pipelines
+    [
+      [0.205, 0.48], [0.435, -0.46], [0.585, -0.48], [0.725, -0.46], [0.862, 0.46],
+    ].forEach(([t, lf]) => tryAdd(t, lf, 4.6, 'dredger'));
+
+    // 3. Steel Lattice Maritime Channel Marker Beacon Towers
+    [
+      [0.115, 0.36], [0.232, -0.35], [0.338, 0.34], [0.415, 0.35],
+      [0.515, -0.34], [0.648, 0.36], [0.745, -0.34], [0.912, 0.34],
+    ].forEach(([t, lf]) => tryAdd(t, lf, 2.0, 'tower'));
+
+    // 4. Anchored Traditional Bengal Fishing Noukas casting dip-nets along eddies
+    [
+      [0.175, -0.54], [0.322, -0.50], [0.455, 0.54],
+      [0.562, 0.52], [0.688, 0.50], [0.798, -0.52],
+    ].forEach(([t, lf]) => tryAdd(t, lf, 2.25, 'dinghy'));
+
+    // 5. Only 4 natural cliff-foot outcrops tucked tightly against upper Gorge walls (zero mid-river rocks!)
+    [
+      [0.132, 0.68], [0.192, -0.68], [0.252, -0.66], [0.282, 0.66],
+    ].forEach(([t, lf]) => tryAdd(t, lf, 2.6, 'outcrop'));
+
+    this.obstacles = obstacles;
+    return obstacles;
   }
 }

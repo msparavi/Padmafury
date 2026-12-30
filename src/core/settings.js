@@ -1,4 +1,5 @@
-const SETTINGS_KEY = 'padma_fury_settings_v3';
+const SETTINGS_KEY = 'padma_fury_settings_v4';
+const LEGACY_SETTINGS_KEY = 'padma_fury_settings_v3';
 const RECORDS_KEY = 'padma_fury_records_v3';
 
 export const QUALITY_PRESETS = {
@@ -84,13 +85,14 @@ export class SettingsManager {
     this.defaults = {
       lang: 'en',
       quality: 'auto',          // auto | low | medium | high | ultra
-      touchMode: 'joystick',    // joystick | buttons | autogas
+      touchMode: 'buttons',     // buttons (default Left/Right!) | joystick (Analog Wheel) | autogas
       touchVisibility: 'auto',  // auto | on | off
       steerSensitivity: 1.0,    // 0.6 .. 1.5
       handlingAssist: true,     // smooth counter-steer & apex stability assist
       fovOffset: 0,             // -8 .. +12 degrees
       cameraShake: 0.7,         // 0.0 | 0.7 | 1.1
       driverLookAhead: true,    // look smoothly into river bends in Driver POV
+      driverSeatHigh: false,    // optional extra high captain vantage
       speedUnit: 'kmh',         // kmh | kts
       masterVolume: 0.8,        // 0 .. 1
       engineVolume: 0.8,        // 0 .. 1
@@ -114,6 +116,16 @@ export class SettingsManager {
         for (const k of Object.keys(this.defaults)) {
           if (k === 'isTouchDevice') continue;
           if (parsed[k] !== undefined) this.values[k] = parsed[k];
+        }
+      } else {
+        const legacy = localStorage.getItem(LEGACY_SETTINGS_KEY);
+        if (legacy) {
+          const parsed = JSON.parse(legacy);
+          for (const k of Object.keys(this.defaults)) {
+            if (k === 'isTouchDevice' || k === 'touchMode') continue;
+            if (parsed[k] !== undefined) this.values[k] = parsed[k];
+          }
+          this.values.touchMode = 'buttons';
         }
       }
     } catch {

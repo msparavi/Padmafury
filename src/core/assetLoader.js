@@ -2,15 +2,35 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { BOAT_CATALOG } from './config.js';
 
-const ASSET_CACHE_NAME = 'padma-fury-assets-v3';
+const ASSET_VERSION = 'v5';
+const ASSET_CACHE_NAME = `padma-fury-assets-${ASSET_VERSION}`;
 
-async function fetchCachedObjectUrl(url) {
+function withAssetVersion(url) {
+  return url.includes('?') ? `${url}&v=${ASSET_VERSION}` : `${url}?v=${ASSET_VERSION}`;
+}
+
+async function purgeLegacyAssetCaches() {
+  if (typeof window === 'undefined' || !('caches' in window)) return;
+  try {
+    const keys = await window.caches.keys();
+    await Promise.all(
+      keys
+        .filter((k) => k.startsWith('padma-fury-assets-') && k !== ASSET_CACHE_NAME)
+        .map((k) => window.caches.delete(k))
+    );
+  } catch {
+    // Ignore storage restriction errors
+  }
+}
+
+async function fetchCachedObjectUrl(rawUrl) {
+  const url = withAssetVersion(rawUrl);
   if (typeof window === 'undefined' || !('caches' in window)) return null;
   try {
     const cache = await window.caches.open(ASSET_CACHE_NAME);
     let resp = await cache.match(url);
     if (!resp) {
-      resp = await fetch(url, { cache: 'force-cache' });
+      resp = await fetch(url, { cache: 'default' });
       if (resp && resp.ok) {
         cache.put(url, resp.clone()).catch(() => {});
       }
@@ -20,7 +40,7 @@ async function fetchCachedObjectUrl(url) {
       return URL.createObjectURL(blob);
     }
   } catch {
-    // Fallback cleanly to standard loader URL
+    // Fallback cleanly to versioned network URL
   }
   return null;
 }
@@ -217,6 +237,11 @@ export class AssetLibrary {
       ['boat_ferry', './assets/models/boats/ferry.glb'],
       ['boat_sail_nouka', './assets/models/boats/sail_nouka.glb'],
       ['world_padma_launch', './assets/models/world/padma_launch.glb'],
+      ['world_bulkhead', './assets/models/world/bulkhead_barge.glb'],
+      ['world_dredger', './assets/models/world/sand_dredger.glb'],
+      ['world_fishing_nouka', './assets/models/world/fishing_nouka.glb'],
+      ['world_sandbar', './assets/models/world/sandbar_char.glb'],
+      ['world_channel_tower', './assets/models/world/channel_tower.glb'],
       ['world_padma_ghat', './assets/models/world/padma_ghat.glb'],
       ['world_jump_ramp', './assets/models/world/jump_ramp.glb'],
       ['world_suspension_bridge', './assets/models/world/suspension_bridge.glb'],
@@ -244,7 +269,7 @@ export class AssetLibrary {
       ['prop_lifebuoy', './assets/models/props/lifebuoy.glb'],
       ['prop_coin', './assets/models/props/gold_coin.glb'],
       ['prop_fuel', './assets/models/props/fuel_can.glb'],
-      ['prop_crate', './assets/models/props/wooden_crate.glb'],
+      ['prop_nitro', './assets/models/props/nitro_pod.glb'],
       ['prop_barrel', './assets/models/props/barrel.glb'],
       ['wild_stork', './assets/models/wildlife/stork.glb'],
       ['wild_flamingo', './assets/models/wildlife/flamingo.glb'],
@@ -260,6 +285,8 @@ export class AssetLibrary {
       ['sand_nor', './assets/textures/sand_nor.jpg', true, false],
     ];
 
+    await purgeLegacyAssetCaches();
+
     const total = glbList.length + texList.length;
     let done = 0;
     const tick = (label) => {
@@ -269,7 +296,7 @@ export class AssetLibrary {
 
     const loadTex = async ([key, url, repeat, srgb]) => {
       const cachedUrl = await fetchCachedObjectUrl(url);
-      const srcUrl = cachedUrl || url;
+      const srcUrl = cachedUrl || withAssetVersion(url);
       await new Promise((resolve) => {
         this.texLoader.load(
           srcUrl,
@@ -300,7 +327,7 @@ export class AssetLibrary {
 
     const loadGlb = async ([key, url]) => {
       const cachedUrl = await fetchCachedObjectUrl(url);
-      const srcUrl = cachedUrl || url;
+      const srcUrl = cachedUrl || withAssetVersion(url);
       await new Promise((resolve) => {
         this.gltfLoader.load(
           srcUrl,
