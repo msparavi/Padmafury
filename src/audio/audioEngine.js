@@ -1,12 +1,13 @@
 /**
- * Pure Web Audio API Maritime Synthesizer.
- * Generates RPM-reactive engine drone, rushing river/rain wash, turbo jet whine,
- * foghorn, patrol siren, splashdown thumps, thunder claps, and pickup chimes.
+ * Pure Web Audio API Maritime Synthesizer with Multi-Channel Volume Mixer.
  */
 export class AudioEngine {
   constructor() {
     this.ctx = null;
     this.muted = false;
+    this.volMaster = 0.8;
+    this.volEngine = 0.8;
+    this.volAmbience = 0.75;
     this.master = null;
     this.engineOsc1 = null;
     this.engineOsc2 = null;
@@ -27,10 +28,9 @@ export class AudioEngine {
       const AC = window.AudioContext || window.webkitAudioContext;
       this.ctx = new AC();
       this.master = this.ctx.createGain();
-      this.master.gain.value = this.muted ? 0 : 0.36;
+      this.master.gain.value = this.muted ? 0 : 0.44 * this.volMaster;
       this.master.connect(this.ctx.destination);
 
-      // Engine harmonic drone (dual sawtooth/triangle through warm low-pass)
       const engFilter = this.ctx.createBiquadFilter();
       engFilter.type = 'lowpass';
       engFilter.frequency.value = 340;
@@ -52,7 +52,6 @@ export class AudioEngine {
       this.engineOsc2.start();
       this.engFilter = engFilter;
 
-      // Flowing water & rain noise bed
       const bufLen = this.ctx.sampleRate * 2;
       const noiseBuf = this.ctx.createBuffer(1, bufLen, this.ctx.sampleRate);
       const data = noiseBuf.getChannelData(0);
@@ -72,13 +71,12 @@ export class AudioEngine {
       this.waterFilter.Q.value = 0.65;
 
       this.waterGain = this.ctx.createGain();
-      this.waterGain.gain.value = 0.08;
+      this.waterGain.gain.value = 0.06 * this.volAmbience;
       noise.connect(this.waterFilter);
       this.waterFilter.connect(this.waterGain);
       this.waterGain.connect(this.master);
       noise.start();
 
-      // Patrol siren oscillator (gated off unless toggled)
       this.sirenOsc = this.ctx.createOscillator();
       this.sirenOsc.type = 'sine';
       this.sirenOsc.frequency.value = 660;
@@ -90,14 +88,25 @@ export class AudioEngine {
 
       this.initialized = true;
     } catch {
-      // gracefully ignore if browser blocks audio
+      // ignore if browser blocks audio
+    }
+  }
+
+  applySettings(vals) {
+    if (!vals) return;
+    this.muted = Boolean(vals.muted);
+    this.volMaster = vals.masterVolume ?? 0.8;
+    this.volEngine = vals.engineVolume ?? 0.8;
+    this.volAmbience = vals.ambienceVolume ?? 0.75;
+    if (this.master && this.ctx) {
+      this.master.gain.setTargetAtTime(this.muted ? 0 : 0.44 * this.volMaster, this.ctx.currentTime, 0.05);
     }
   }
 
   setMuted(muted) {
     this.muted = muted;
     if (this.master && this.ctx) {
-      this.master.gain.setTargetAtTime(muted ? 0 : 0.36, this.ctx.currentTime, 0.06);
+      this.master.gain.setTargetAtTime(muted ? 0 : 0.44 * this.volMaster, this.ctx.currentTime, 0.06);
     }
   }
 
@@ -111,18 +120,19 @@ export class AudioEngine {
       this.engineOsc1.frequency.setTargetAtTime(baseFreq, now, 0.08);
       this.engineOsc2.frequency.setTargetAtTime(baseFreq * 2.02, now, 0.08);
       this.engFilter.frequency.setTargetAtTime(220 + speedRatio * 680 + (boosting ? 450 : 0), now, 0.08);
-      this.engineGain.gain.setTargetAtTime(0.085 + speedRatio * 0.14 + (boosting ? 0.05 : 0), now, 0.1);
+      const engLvl = (0.08 + speedRatio * 0.14 + (boosting ? 0.05 : 0)) * this.volEngine;
+      this.engineGain.gain.setTargetAtTime(engLvl, now, 0.1);
     } else {
-      this.engineGain.gain.setTargetAtTime(0.0, now, 0.25);
+      this.engineGain.gain.setTargetAtTime(0.0, now, 0.2);
     }
 
-    const washLevel = 0.05 + (active ? speedRatio * 0.19 : 0.03) + (inRapids ? 0.12 : 0) + rainIntensity * 0.14;
+    const washLevel = (0.045 + (active ? speedRatio * 0.18 : 0.025) + (inRapids ? 0.12 : 0) + rainIntensity * 0.14) * this.volAmbience;
     this.waterGain.gain.setTargetAtTime(washLevel, now, 0.15);
     this.waterFilter.frequency.setTargetAtTime(380 + speedRatio * 620 + rainIntensity * 500, now, 0.15);
 
     if (sirenOn && active) {
       this.sirenOsc.frequency.setTargetAtTime(740 + Math.sin(time * 5.2) * 210, now, 0.03);
-      this.sirenGain.gain.setTargetAtTime(0.06, now, 0.08);
+      this.sirenGain.gain.setTargetAtTime(0.06 * this.volEngine, now, 0.08);
     } else {
       this.sirenGain.gain.setTargetAtTime(0.0, now, 0.1);
     }
@@ -154,6 +164,10 @@ export class AudioEngine {
     setTimeout(() => this.playTone(784, 0.24, 'sine', 0.18, 1046), 90);
   }
 
+  playNearMiss() {
+    this.playTone(660, 0.09, 'sine', 0.16, 990);
+  }
+
   playPickup() {
     this.playTone(440, 0.14, 'sine', 0.18, 660);
     setTimeout(() => this.playTone(660, 0.2, 'triangle', 0.16, 880), 80);
@@ -173,7 +187,6 @@ export class AudioEngine {
   }
 
   playFoghorn() {
-    // Authentic dual-tone riverboat foghorn!
     this.playTone(130.8, 0.95, 'sawtooth', 0.18, 128);
     this.playTone(164.8, 0.95, 'triangle', 0.14, 162);
   }

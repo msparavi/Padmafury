@@ -3,14 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#061624" />
   <title>PADMA FURY — 3D River Rapids Expedition</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='10' fill='%23061826'/%3E%3Cpath d='M6 31l36-11-6 14H12L6 31z' fill='none' stroke='%2322d3ee' stroke-width='3' stroke-linejoin='round'/%3E%3Cpath d='M18 26V12l11 8' fill='none' stroke='%23f59e0b' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M6 39c4-2 8 2 12 0s8 2 12 0 8 2 12 0' fill='none' stroke='%2338bdf8' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E" />
-  <meta name="description" content="A realistic 3D river boat racing and rapids crossing expedition powered by Three.js and open-source CC0 GLB models, featuring multi-point buoyancy physics, dynamic weather, AI river ferries, 3D Driver View helm, and six camera angles." />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Bengali:wght@400;600;700&family=Outfit:wght@400;500;600;700;800&family=Rajdhani:wght@600;700&display=swap" rel="stylesheet" />
-  <script type="module" crossorigin src="./assets/index-jJLWzls3.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-CuYupZeQ.css">
+  <meta name="description" content="A high-performance 3D Padma River boat racing and rapids expedition powered by Three.js and custom 3D GLB vessels, featuring authentic Bengal river ghats, passenger launches, bespoke 3D Driver POV cockpits, adaptive 60 FPS graphics, and ergonomic mobile/PC controls." />
+  <script type="module" crossorigin src="./assets/index-DQAwsgT4.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-CoeK8ND9.css">
 </head>
 <body>
   <div id="app">
@@ -31,8 +29,8 @@
             <path d="M4 39c4-3 8 3 12 0s8 3 12 0 8 3 12 0 4 1 6 0"/>
           </svg>
         </div>
-        <h1 class="loading-title">PADMA FURY</h1>
-        <p id="loading-subtitle" class="loading-sub">Preparing 3D fleet &amp; terrain</p>
+        <div class="loading-title">PADMA FURY</div>
+        <p id="loading-subtitle" class="loading-sub">Preparing 3D fleet &amp; Padma delta</p>
         <div class="progress-track">
           <div id="loading-bar" class="progress-fill"></div>
         </div>
@@ -41,23 +39,31 @@
     </div>
 
     <!-- Title & Live 3D Marina Garage Overlay -->
-    <section id="title-screen" class="title-screen hidden" aria-label="Main Menu and Boat Garage">
+    <section id="title-screen" class="title-screen hidden" aria-label="Main Menu and Boat Marina">
       <header class="title-top">
         <div class="brand-header">
           <span class="brand-kicker" id="ui-subtitle">3D River Rapids Expedition</span>
           <h1 class="hero-title" id="ui-title">PADMA FURY</h1>
-          <p class="hero-tagline" id="ui-tagline">Carve raging currents, leap timber ramps, dodge crossing ferries, and conquer the delta.</p>
+          <p class="hero-tagline" id="ui-tagline">Carve raging Padma currents, leap pontoon ramps, dodge river launches &amp; ferries, and conquer the delta.</p>
         </div>
         <div class="top-utils">
+          <button id="btn-marina-helm" class="chip-btn" type="button" title="Inspect 3D Driver Cockpit">Preview Helm</button>
           <button id="btn-lang" class="chip-btn" type="button" title="Toggle English / Bengali">বাং / EN</button>
-          <button id="btn-sound-title" class="icon-btn active" type="button" aria-label="Toggle Audio" title="Audio">
+          <button id="btn-guide-title" class="icon-btn" type="button" aria-label="Controls Guide" title="Controls Guide">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.8 2.1c-.9.5-1.3 1-1.3 2"/><circle cx="12" cy="17" r="0.6" fill="currentColor"/></svg>
+          </button>
+          <button id="btn-sound-title" class="icon-btn active" type="button" aria-label="Audio" title="Audio">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+          </button>
+          <button id="btn-settings-title" class="icon-btn" type="button" aria-label="Options and Graphics" title="Options &amp; Graphics">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           </button>
         </div>
       </header>
 
-      <!-- Middle flex zone keeps boat card cleanly separated from header AND footer on all screen heights -->
+      <!-- Middle Showcase Zone: 360 drag hint + responsive Vessel Spec Card (stays visible in compact form on mobile!) -->
       <div class="title-middle">
+        <div class="marina-hint" id="ui-drag-hint">Drag to rotate 360°</div>
         <aside class="vessel-card glass-surface" aria-label="Selected Boat Specifications">
           <div class="vessel-card-head">
             <div>
@@ -66,10 +72,10 @@
             </div>
             <span id="boat-accent-dot" class="vessel-dot"></span>
           </div>
-          <p id="boat-note" class="vessel-note">Extreme top speed &amp; agile carving over flat crests.</p>
+          <p id="boat-note" class="vessel-note">Blistering top speed &amp; flat tunnel-hull drift carving.</p>
           <div class="stat-rows">
             <div class="stat-row"><span data-i18n="stats.speed">Speed</span><div class="bar"><i id="stat-speed"></i></div><b id="val-speed">98</b></div>
-            <div class="stat-row"><span data-i18n="stats.handling">Handling</span><div class="bar"><i id="stat-handling"></i></div><b id="val-handling">88</b></div>
+            <div class="stat-row"><span data-i18n="stats.handling">Handling</span><div class="bar"><i id="stat-handling"></i></div><b id="val-handling">86</b></div>
             <div class="stat-row"><span data-i18n="stats.stability">Stability</span><div class="bar"><i id="stat-stability"></i></div><b id="val-stability">74</b></div>
             <div class="stat-row"><span data-i18n="stats.hull">Hull</span><div class="bar"><i id="stat-hull"></i></div><b id="val-hull">72</b></div>
             <div class="stat-row"><span data-i18n="stats.fuel">Fuel</span><div class="bar"><i id="stat-fuel"></i></div><b id="val-fuel">76</b></div>
@@ -78,9 +84,9 @@
       </div>
 
       <!-- Bottom Launch Dock -->
-      <footer class="title-bottom">
+      <footer class="title-bottom glass-dock">
         <div class="dock-row">
-          <div class="selector-group">
+          <div class="selector-group fleet-group">
             <span class="sel-label" data-i18n="fleetTitle">SELECT VESSEL</span>
             <div id="boat-selector" class="pill-strip"></div>
           </div>
@@ -94,7 +100,10 @@
           </div>
         </div>
         <div class="launch-row">
-          <span id="mode-desc" class="mode-desc">16 gates · fuel &amp; hull · rapids crossing</span>
+          <div class="launch-meta">
+            <span id="mode-desc" class="mode-desc">16 gates · fuel &amp; hull · rapids crossing</span>
+            <span id="record-pill" class="record-pill">BEST: No record yet</span>
+          </div>
           <button id="btn-launch" class="btn-primary" type="button">
             <span id="ui-launch">LAUNCH VOYAGE</span>
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M13 5l7 7-7 7"/></svg>
@@ -107,64 +116,71 @@
     <div id="hud" class="hud hidden" aria-label="Game Heads-Up Display">
       <!-- Top Bar -->
       <div class="hud-top">
-        <div class="hud-metrics glass-surface">
-          <div class="metric">
-            <span class="m-label" data-i18n="hud.gate">GATE</span>
-            <span id="hud-gate" class="m-val">01 / 16</span>
+        <div class="hud-top-left">
+          <div class="hud-metrics glass-surface">
+            <div class="metric">
+              <span class="m-label" data-i18n="hud.gate">GATE</span>
+              <span id="hud-gate" class="m-val">01 / 16</span>
+            </div>
+            <div class="divider-v"></div>
+            <div class="metric">
+              <span class="m-label" data-i18n="hud.score">SCORE</span>
+              <span id="hud-score" class="m-val accent-amber">0</span>
+            </div>
+            <div class="divider-v hide-xs"></div>
+            <div class="metric hide-xs">
+              <span class="m-label" data-i18n="hud.coins">COINS</span>
+              <span id="hud-coins" class="m-val">0</span>
+            </div>
+            <div class="divider-v" id="hud-pos-div"></div>
+            <div class="metric" id="hud-pos-wrap">
+              <span class="m-label" data-i18n="hud.pos">POS</span>
+              <span id="hud-pos" class="m-val accent-cyan">1 / 4</span>
+            </div>
+            <div class="divider-v"></div>
+            <div class="metric">
+              <span class="m-label" data-i18n="hud.time">TIME</span>
+              <span id="hud-time" class="m-val">00:00.0</span>
+            </div>
           </div>
-          <div class="divider-v"></div>
-          <div class="metric">
-            <span class="m-label" data-i18n="hud.score">SCORE</span>
-            <span id="hud-score" class="m-val accent-amber">0</span>
-          </div>
-          <div class="divider-v"></div>
-          <div class="metric">
-            <span class="m-label" data-i18n="hud.coins">COINS</span>
-            <span id="hud-coins" class="m-val">0</span>
-          </div>
-          <div class="divider-v" id="hud-pos-div"></div>
-          <div class="metric" id="hud-pos-wrap">
-            <span class="m-label" data-i18n="hud.pos">POS</span>
-            <span id="hud-pos" class="m-val accent-cyan">1 / 4</span>
-          </div>
-          <div class="divider-v"></div>
-          <div class="metric">
-            <span class="m-label" data-i18n="hud.time">TIME</span>
-            <span id="hud-time" class="m-val">00:00.0</span>
-          </div>
+
+          <!-- Minimap Radar (docked cleanly under top-left metrics when touch controls are active so bottom thumb zones are 100% open!) -->
+          <div id="radar-top-slot"></div>
         </div>
 
-        <div class="compass-pill glass-surface" aria-hidden="true">
-          <span id="hud-heading">N 000°</span>
+        <!-- Always-Visible Waypoint Bearing & Distance Pill -->
+        <div class="compass-pill glass-surface" aria-label="Next Gate Bearing and Distance">
+          <svg id="hud-way-arrow" class="way-arrow" viewBox="0 0 24 24" width="16" height="16">
+            <path d="M12 3l7 17-7-4-7 4z" fill="currentColor"/>
+          </svg>
+          <span id="hud-dist-next" class="accent-amber">120m</span>
           <span class="compass-sep">·</span>
-          <span id="hud-dist-next">120m</span>
+          <span id="hud-heading" class="hide-xs">N 000°</span>
+          <span id="hud-fps" class="fps-badge hidden">60 FPS</span>
         </div>
 
+        <!-- Streamlined 5-Button Action Cluster (40-44px ergonomic tap targets!) -->
         <div class="hud-actions">
-          <button id="btn-hud-weather" class="chip-btn glass-surface" type="button" title="Cycle Weather (V)">Day</button>
-          <button id="btn-hud-driver" class="icon-btn glass-surface" type="button" title="Driver View (F)" aria-label="Driver View">
-            <!-- Steering wheel / helm icon -->
-            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><path d="M12 4v6M4.9 16l5.4-3.1M19.1 16l-5.4-3.1"/></svg>
+          <button id="btn-hud-driver" class="icon-btn glass-surface" type="button" title="Driver POV (F)" aria-label="Driver POV">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><path d="M12 4v6M4.9 16l5.4-3.1M19.1 16l-5.4-3.1"/></svg>
           </button>
-          <button id="btn-hud-controls" class="icon-btn glass-surface" type="button" title="On-Screen Controls" aria-label="On-Screen Controls">
-            <!-- Steering/touch pad icon -->
-            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="4"/><path d="M7 12h4M9 10v4M15.5 11h.01M17.5 13h.01"/></svg>
+          <button id="btn-hud-cam" class="icon-btn glass-surface show-touch-only" type="button" title="Cycle Camera (C)" aria-label="Cycle Camera">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
           </button>
           <button id="btn-hud-recover" class="icon-btn glass-surface" type="button" title="Recover to Channel (E)" aria-label="Recover">
-            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
           </button>
-          <button id="btn-hud-lights" class="icon-btn glass-surface" type="button" title="Lights / Siren (L)" aria-label="Lights">
-            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <button id="btn-hud-lights" class="icon-btn glass-surface hide-xs" type="button" title="Lights / Siren (L)" aria-label="Lights">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41-1.41"/></svg>
           </button>
           <button id="btn-hud-horn" class="icon-btn glass-surface" type="button" title="Marine Foghorn (H)" aria-label="Foghorn">
-            <!-- Distinct megaphone / airhorn silhouette -->
-            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4a1 1 0 0 0 1 1h2l9 4V5L7 9H5a1 1 0 0 0-1 1z"/><path d="M7 15l1.2 4.2a1 1 0 0 0 1 .8h1"/><path d="M19 9a4 4 0 0 1 0 6"/></svg>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4a1 1 0 0 0 1 1h2l9 4V5L7 9H5a1 1 0 0 0-1 1z"/><path d="M7 15l1.2 4.2a1 1 0 0 0 1 .8h1"/><path d="M19 9a4 4 0 0 1 0 6"/></svg>
           </button>
-          <button id="btn-hud-sound" class="icon-btn glass-surface active" type="button" title="Toggle Audio" aria-label="Audio">
-            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+          <button id="btn-hud-settings" class="icon-btn glass-surface" type="button" title="Options &amp; Graphics (O)" aria-label="Options">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           </button>
           <button id="btn-hud-pause" class="icon-btn glass-surface" type="button" title="Pause (Esc)" aria-label="Pause">
-            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 5v14M15 5v14"/></svg>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 5v14M15 5v14"/></svg>
           </button>
         </div>
       </div>
@@ -181,32 +197,39 @@
         <span class="combo-lbl" data-i18n="hud.combo">COMBO</span>
       </div>
 
-      <!-- Touch / On-Screen Driving Pads (positioned cleanly ABOVE bottom bar so zero overlap!) -->
-      <div class="touch-controls" id="touch-controls" aria-hidden="true">
-        <div class="touch-cluster">
-          <button id="t-left" class="touch-btn" type="button" aria-label="Steer Left">◀</button>
-          <button id="t-right" class="touch-btn" type="button" aria-label="Steer Right">▶</button>
-        </div>
-        <div class="touch-cluster">
-          <button id="t-brake" class="touch-btn" type="button" aria-label="Reverse">▼</button>
-          <button id="t-gas" class="touch-btn primary" type="button" aria-label="Throttle">▲</button>
-          <button id="t-boost" class="touch-btn boost" type="button" aria-label="Nitro Boost">⚡</button>
-        </div>
-      </div>
-
-      <!-- Unified Responsive Bottom Dock (zero horizontal or vertical clipping at any viewport size!) -->
+      <!-- Unified Single-Tier Bottom Dock: Thumb Zones Left & Right, Telemetry Center/Right (ZERO overlap or right-edge overflow!) -->
       <div class="hud-bottom">
+        <!-- Left Desktop Radar/Cam OR Mobile Left-Thumb Steering -->
         <div class="hud-bottom-left">
-          <div class="radar-wrap glass-surface">
-            <canvas id="radar-canvas" width="144" height="152"></canvas>
-            <div class="radar-label" id="hud-biome">EMERALD GORGE</div>
+          <div id="radar-bottom-slot">
+            <div id="radar-widget" class="radar-wrap glass-surface">
+              <canvas id="radar-canvas" width="136" height="144"></canvas>
+              <div class="radar-label" id="hud-biome">EMERALD GORGE</div>
+            </div>
           </div>
           <div id="camera-strip" class="cam-strip glass-surface" role="group" aria-label="Camera Angles"></div>
+
+          <!-- Touch Left-Thumb Steering Zone -->
+          <div id="touch-left-zone" class="touch-zone hidden">
+            <!-- Smooth Proportional Analog Steering Wheel / Joystick -->
+            <div id="steer-wheel-pad" class="steer-wheel-pad glass-surface" role="slider" aria-label="Analog Steering Wheel" aria-valuemin="-100" aria-valuemax="100" aria-valuenow="0">
+              <div class="steer-ring"></div>
+              <div id="steer-nub" class="steer-nub">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="8"/><path d="M12 4v6M5.2 15.5l5.3-3M18.8 15.5l-5.3-3"/></svg>
+              </div>
+            </div>
+            <!-- Classic Left/Right Steer Buttons -->
+            <div id="steer-btn-pad" class="touch-cluster hidden">
+              <button id="t-left" class="touch-btn" type="button" aria-label="Steer Left">◀</button>
+              <button id="t-right" class="touch-btn" type="button" aria-label="Steer Right">▶</button>
+            </div>
+          </div>
         </div>
 
-        <div id="hud-hint" class="hud-hint glass-surface">W/S Gas · A/D Steer · Shift Boost · F Driver · C Cam · E Recover · V Weather</div>
+        <div id="hud-hint" class="hud-hint glass-surface">W/S Gas · A/D Steer · Shift Boost · F Driver POV · C Cam · E Recover · O Options</div>
 
-        <div class="hud-bottom-right glass-surface">
+        <!-- Telemetry Gauges & Speedometer (auto-compacts cleanly in center when touch controls active!) -->
+        <div class="hud-telemetry glass-surface">
           <div class="gauge-bars">
             <div class="g-row">
               <span data-i18n="hud.fuel">FUEL</span>
@@ -231,9 +254,164 @@
             </svg>
             <div class="speedo-readout">
               <span id="hud-speed">0</span>
-              <small data-i18n="hud.knots">KTS</small>
+              <small id="hud-speed-unit">KM/H</small>
             </div>
           </div>
+        </div>
+
+        <!-- Touch Right-Thumb Drive Pedals -->
+        <div id="touch-right-zone" class="touch-zone touch-pedals hidden">
+          <button id="t-brake" class="touch-btn" type="button" aria-label="Brake or Reverse">▼</button>
+          <button id="t-gas" class="touch-btn primary" type="button" aria-label="Throttle">▲</button>
+          <button id="t-boost" class="touch-btn boost" type="button" aria-label="Nitro Boost">⚡</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Full Options & Graphics Modal (Accessible from Marina, HUD, and Pause Menu!) -->
+    <div id="settings-modal" class="overlay modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="settings-heading">
+      <div class="modal-card settings-card glass-surface">
+        <div class="modal-header">
+          <h2 id="settings-heading" data-i18n="settings.title">OPTIONS &amp; GRAPHICS</h2>
+          <button id="btn-settings-x" class="icon-btn" type="button" aria-label="Close Options">✕</button>
+        </div>
+
+        <div class="settings-sections">
+          <!-- 1. Graphics & Display -->
+          <div class="set-group">
+            <h3 data-i18n="settings.secGraphics">Graphics &amp; Display</h3>
+            <div class="set-row">
+              <label data-i18n="settings.quality">Graphics Quality</label>
+              <div class="seg-control" id="opt-quality">
+                <button type="button" data-val="auto" data-i18n="settings.qAuto">Auto</button>
+                <button type="button" data-val="low" data-i18n="settings.qLow">Low</button>
+                <button type="button" data-val="medium" data-i18n="settings.qMedium">Med</button>
+                <button type="button" data-val="high" data-i18n="settings.qHigh">High</button>
+                <button type="button" data-val="ultra" data-i18n="settings.qUltra">Ultra</button>
+              </div>
+            </div>
+            <div class="set-row">
+              <label data-i18n="settings.units">Speed Units</label>
+              <div class="seg-control" id="opt-units">
+                <button type="button" data-val="kmh">KM/H</button>
+                <button type="button" data-val="kts">KTS</button>
+              </div>
+            </div>
+            <div class="set-row">
+              <label data-i18n="settings.showFps">Show FPS Counter</label>
+              <div class="seg-control" id="opt-fps">
+                <button type="button" data-val="off" data-i18n="settings.off">Off</button>
+                <button type="button" data-val="on" data-i18n="settings.on">On</button>
+              </div>
+            </div>
+            <div class="set-row">
+              <label data-i18n="settings.showMap">River Minimap</label>
+              <div class="seg-control" id="opt-map">
+                <button type="button" data-val="on" data-i18n="settings.on">On</button>
+                <button type="button" data-val="off" data-i18n="settings.off">Off</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 2. Controls & Handling -->
+          <div class="set-group">
+            <h3 data-i18n="settings.secControls">Controls &amp; Handling</h3>
+            <div class="set-row">
+              <label data-i18n="settings.touchMode">Touch Steering</label>
+              <div class="seg-control" id="opt-touch-mode">
+                <button type="button" data-val="joystick" data-i18n="settings.tmJoystick">Analog Wheel</button>
+                <button type="button" data-val="autogas" data-i18n="settings.tmAutogas">Auto-Gas</button>
+                <button type="button" data-val="buttons" data-i18n="settings.tmButtons">Pads</button>
+              </div>
+            </div>
+            <div class="set-row">
+              <label data-i18n="settings.touchVis">On-Screen Controls</label>
+              <div class="seg-control" id="opt-touch-vis">
+                <button type="button" data-val="auto" data-i18n="settings.tvAuto">Auto</button>
+                <button type="button" data-val="on" data-i18n="settings.tvOn">On</button>
+                <button type="button" data-val="off" data-i18n="settings.tvOff">Off</button>
+              </div>
+            </div>
+            <div class="set-row">
+              <label for="opt-sens"><span data-i18n="settings.sensitivity">Steer Sensitivity</span> <b id="lbl-sens">100%</b></label>
+              <input id="opt-sens" type="range" min="60" max="150" step="5" value="100" />
+            </div>
+            <div class="set-row">
+              <label data-i18n="settings.assist">Smooth Handling Assist</label>
+              <div class="seg-control" id="opt-assist">
+                <button type="button" data-val="on" data-i18n="settings.on">On</button>
+                <button type="button" data-val="off" data-i18n="settings.off">Off</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 3. Driver POV & Camera -->
+          <div class="set-group">
+            <h3 data-i18n="settings.secCamera">Driver POV &amp; Camera</h3>
+            <div class="set-row">
+              <label for="opt-fov"><span data-i18n="settings.fov">Camera FOV Offset</span> <b id="lbl-fov">+0°</b></label>
+              <input id="opt-fov" type="range" min="-8" max="12" step="1" value="0" />
+            </div>
+            <div class="set-row">
+              <label data-i18n="settings.shake">Head &amp; Wave Motion</label>
+              <div class="seg-control" id="opt-shake">
+                <button type="button" data-val="0" data-i18n="settings.shOff">Off</button>
+                <button type="button" data-val="0.7" data-i18n="settings.shSubtle">Smooth</button>
+                <button type="button" data-val="1.1" data-i18n="settings.shFull">Full</button>
+              </div>
+            </div>
+            <div class="set-row">
+              <label data-i18n="settings.lookAhead">Driver Bend Look-Ahead</label>
+              <div class="seg-control" id="opt-lookahead">
+                <button type="button" data-val="on" data-i18n="settings.on">On</button>
+                <button type="button" data-val="off" data-i18n="settings.off">Off</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 4. Audio Mixer -->
+          <div class="set-group">
+            <h3 data-i18n="settings.secAudio">Audio Mixer</h3>
+            <div class="set-row">
+              <label for="opt-vol-master"><span data-i18n="settings.masterVol">Master Volume</span> <b id="lbl-vol-master">80%</b></label>
+              <input id="opt-vol-master" type="range" min="0" max="100" step="5" value="80" />
+            </div>
+            <div class="set-row">
+              <label for="opt-vol-engine"><span data-i18n="settings.engineVol">Engine Volume</span> <b id="lbl-vol-engine">80%</b></label>
+              <input id="opt-vol-engine" type="range" min="0" max="100" step="5" value="80" />
+            </div>
+            <div class="set-row">
+              <label for="opt-vol-amb"><span data-i18n="settings.ambienceVol">River &amp; Storm</span> <b id="lbl-vol-amb">75%</b></label>
+              <input id="opt-vol-amb" type="range" min="0" max="100" step="5" value="75" />
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-actions">
+          <button id="btn-settings-reset" class="btn-secondary" type="button" data-i18n="settings.reset">Reset Defaults</button>
+          <button id="btn-settings-close" class="btn-primary" type="button" data-i18n="settings.close">Apply &amp; Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Controls Guide Modal (Pre-launch & Pause Reference) -->
+    <div id="guide-modal" class="overlay modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="guide-heading">
+      <div class="modal-card glass-surface">
+        <h2 id="guide-heading" data-i18n="modal.howToPlay">CONTROLS &amp; GUIDE</h2>
+        <div class="controls-grid">
+          <div><kbd>W / S / ↑ / ↓</kbd><span data-i18n="modal.keyThrottle">Throttle / Reverse</span></div>
+          <div><kbd>A / D / ← / →</kbd><span data-i18n="modal.keySteer">Steer Port / Starboard</span></div>
+          <div><kbd>Shift / Space</kbd><span data-i18n="modal.keyBoost">Nitro Hydro-Boost</span></div>
+          <div><kbd>F</kbd><span data-i18n="modal.keyDriver">3D Driver POV (Helm)</span></div>
+          <div><kbd>C / 1–6</kbd><span data-i18n="modal.keyCam">Cycle 6 Cameras (1-6)</span></div>
+          <div><kbd>E</kbd><span data-i18n="modal.keyRecover">Recover to Channel</span></div>
+          <div><kbd>O</kbd><span data-i18n="modal.keyOptions">Options &amp; Graphics</span></div>
+          <div><kbd>V</kbd><span data-i18n="modal.keyWeather">Cycle Weather / Time</span></div>
+          <div><kbd>H / L</kbd><span data-i18n="modal.keyHorn">Marine Foghorn</span></div>
+          <div><kbd>Esc / P</kbd><span data-i18n="modal.keyPause">Pause Menu</span></div>
+        </div>
+        <div class="modal-actions">
+          <button id="btn-guide-close" class="btn-primary" type="button" data-i18n="modal.closeGuide">Got It</button>
         </div>
       </div>
     </div>
@@ -242,23 +420,19 @@
     <div id="pause-modal" class="overlay modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="pause-heading">
       <div class="modal-card glass-surface">
         <h2 id="pause-heading" data-i18n="modal.paused">VOYAGE PAUSED</h2>
-        <div class="controls-grid">
-          <div><kbd>W / S / ↑ / ↓</kbd><span data-i18n="modal.keyThrottle">Throttle / Reverse</span></div>
-          <div><kbd>A / D / ← / →</kbd><span data-i18n="modal.keySteer">Steer Port / Starboard</span></div>
+        <div class="controls-grid compact-grid">
+          <div><kbd>W/S · A/D</kbd><span data-i18n="modal.keySteer">Steer Port / Starboard</span></div>
           <div><kbd>Shift / Space</kbd><span data-i18n="modal.keyBoost">Nitro Hydro-Boost</span></div>
-          <div><kbd>F</kbd><span data-i18n="modal.keyDriver">Driver View (Helm)</span></div>
+          <div><kbd>F</kbd><span data-i18n="modal.keyDriver">3D Driver POV (Helm)</span></div>
           <div><kbd>C / 1–6</kbd><span data-i18n="modal.keyCam">Cycle 6 Cameras (1-6)</span></div>
           <div><kbd>E</kbd><span data-i18n="modal.keyRecover">Recover to Channel</span></div>
           <div><kbd>V</kbd><span data-i18n="modal.keyWeather">Cycle Weather / Time</span></div>
-          <div><kbd>H</kbd><span data-i18n="modal.keyHorn">Marine Foghorn</span></div>
-          <div><kbd>L</kbd><span data-i18n="modal.keyLights">Searchlight / Siren</span></div>
-          <div><kbd>R</kbd><span data-i18n="modal.keyReset">Quick Restart</span></div>
-          <div><kbd>Esc / P</kbd><span data-i18n="modal.keyPause">Pause Menu</span></div>
         </div>
         <div class="modal-actions">
           <button id="btn-resume" class="btn-primary" type="button" data-i18n="modal.resume">Resume</button>
+          <button id="btn-pause-options" class="btn-secondary" type="button" data-i18n="modal.options">Options</button>
           <button id="btn-restart" class="btn-secondary" type="button" data-i18n="modal.restart">Restart</button>
-          <button id="btn-garage" class="btn-secondary" type="button" data-i18n="modal.garage">Marina / Boats</button>
+          <button id="btn-garage" class="btn-secondary" type="button" data-i18n="modal.garage">Marina / Fleet</button>
         </div>
       </div>
     </div>
@@ -268,10 +442,11 @@
       <div class="modal-card glass-surface results-card">
         <div id="results-stars" class="results-stars">★★★</div>
         <h2 id="results-heading">VOYAGE COMPLETE</h2>
+        <div id="results-best-badge" class="best-badge hidden">NEW PERSONAL BEST!</div>
         <div class="results-stats">
           <div class="r-stat"><span data-i18n="modal.finalScore">Final Score</span><b id="res-score">0</b></div>
           <div class="r-stat"><span data-i18n="modal.elapsed">Elapsed Time</span><b id="res-time">00:00.0</b></div>
-          <div class="r-stat"><span data-i18n="modal.bestSpeed">Top Speed</span><b id="res-speed">0 KTS</b></div>
+          <div class="r-stat"><span data-i18n="modal.bestSpeed">Top Speed</span><b id="res-speed">0 KM/H</b></div>
           <div class="r-stat"><span data-i18n="modal.coinsEarned">Coins</span><b id="res-coins">0</b></div>
           <div class="r-stat"><span data-i18n="modal.damageTaken">Hull Left</span><b id="res-hull">100%</b></div>
           <div class="r-stat"><span data-i18n="modal.airtimeTotal">Total Airtime</span><b id="res-air">0.0s</b></div>
@@ -280,7 +455,7 @@
         </div>
         <div class="modal-actions">
           <button id="btn-play-again" class="btn-primary" type="button" data-i18n="modal.playAgain">Sail Again</button>
-          <button id="btn-results-garage" class="btn-secondary" type="button" data-i18n="modal.garage">Marina / Boats</button>
+          <button id="btn-results-garage" class="btn-secondary" type="button" data-i18n="modal.garage">Marina / Fleet</button>
         </div>
       </div>
     </div>

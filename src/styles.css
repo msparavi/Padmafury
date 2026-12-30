@@ -1,27 +1,27 @@
 :root {
-  --font-display: 'Outfit', 'Noto Sans Bengali', system-ui, sans-serif;
-  --font-num: 'Rajdhani', 'Outfit', sans-serif;
+  --font-display: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', sans-serif;
+  --font-num: ui-rounded, 'Segoe UI', system-ui, sans-serif;
 
-  --surface-glass: rgba(8, 22, 34, 0.76);
-  --surface-strong: rgba(7, 18, 29, 0.90);
+  --surface-glass: rgba(7, 20, 32, 0.80);
+  --surface-strong: rgba(6, 16, 26, 0.93);
+  --surface-dock: rgba(6, 18, 29, 0.84);
   --surface-chip: rgba(255, 255, 255, 0.08);
-  --surface-chip-hover: rgba(255, 255, 255, 0.16);
-  --hairline: rgba(255, 255, 255, 0.14);
+  --hairline: rgba(255, 255, 255, 0.15);
 
   --text-main: #f4f8fb;
-  --text-muted: rgba(226, 238, 248, 0.76);
+  --text-muted: rgba(224, 237, 248, 0.78);
   --accent-cyan: #22d3ee;
   --accent-amber: #f59e0b;
   --accent-green: #22c55e;
   --accent-red: #ef4444;
-  --radius-lg: 18px;
+  --radius-lg: 16px;
   --radius-md: 12px;
   --radius-pill: 999px;
 
-  --safe-b: max(12px, env(safe-area-inset-bottom, 0px));
-  --safe-t: max(12px, env(safe-area-inset-top, 0px));
-  --safe-l: max(14px, env(safe-area-inset-left, 0px));
-  --safe-r: max(14px, env(safe-area-inset-right, 0px));
+  --safe-b: max(10px, env(safe-area-inset-bottom, 0px));
+  --safe-t: max(10px, env(safe-area-inset-top, 0px));
+  --safe-l: max(12px, env(safe-area-inset-left, 0px));
+  --safe-r: max(12px, env(safe-area-inset-right, 0px));
 }
 
 *, *::before, *::after {
@@ -40,6 +40,7 @@ html, body, #app {
   color: var(--text-main);
   font-family: var(--font-display);
   user-select: none;
+  -webkit-user-select: none;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -78,7 +79,7 @@ html, body, #app {
   z-index: 5;
   opacity: 0;
   background: radial-gradient(ellipse at center, transparent 58%, rgba(34, 211, 238, 0.34) 100%);
-  transition: opacity 0.25s ease;
+  transition: opacity 0.22s ease;
 }
 
 .hidden {
@@ -87,10 +88,20 @@ html, body, #app {
 
 .glass-surface {
   background: var(--surface-glass);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   border: 1px solid var(--hairline);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38);
+}
+
+.glass-dock {
+  background: var(--surface-dock);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  padding: 12px 16px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.44);
 }
 
 /* --- Loading Screen --- */
@@ -101,36 +112,36 @@ html, body, #app {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: 14px;
 }
 
 .loading-overlay {
-  background: radial-gradient(circle at 50% 35%, #12344f 0%, #06131f 75%);
-  transition: opacity 0.45s ease;
+  background: radial-gradient(circle at 50% 35%, #113652 0%, #05121d 76%);
+  transition: opacity 0.4s ease;
 }
 
 .loading-inner {
   text-align: center;
-  width: min(380px, 88vw);
+  width: min(360px, 88vw);
 }
 
 .brand-mark {
   display: inline-flex;
   color: var(--accent-cyan);
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 
 .loading-title {
-  font-size: 2.35rem;
+  font-size: 2.25rem;
   font-weight: 800;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.12em;
   margin-bottom: 6px;
 }
 
 .loading-sub {
   color: var(--text-muted);
-  font-size: 0.94rem;
-  margin-bottom: 22px;
+  font-size: 0.9rem;
+  margin-bottom: 20px;
 }
 
 .progress-track {
@@ -144,18 +155,19 @@ html, body, #app {
   height: 100%;
   width: 0%;
   background: linear-gradient(90deg, var(--accent-cyan), var(--accent-amber));
-  transition: width 0.2s ease;
+  transition: width 0.18s ease;
 }
 
 .loading-pct {
   font-family: var(--font-num);
-  font-size: 1.15rem;
+  font-size: 1.1rem;
+  font-weight: 700;
   color: var(--accent-cyan);
   margin-top: 10px;
   font-variant-numeric: tabular-nums;
 }
 
-/* --- Title & Marina Garage Overlay (Strict 3-row flex prevents any overlap at all heights!) --- */
+/* --- Title & Marina Screen --- */
 .title-screen {
   position: fixed;
   inset: 0;
@@ -163,11 +175,10 @@ html, body, #app {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 10px;
-  padding: clamp(12px, 2.2vh, 28px) clamp(14px, 2.6vw, 34px) max(clamp(12px, 2.2vh, 26px), env(safe-area-inset-bottom, 0px));
+  gap: 8px;
+  padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l);
   pointer-events: none;
-  background: linear-gradient(180deg, rgba(5, 16, 26, 0.56) 0%, rgba(5, 16, 26, 0.06) 40%, rgba(5, 16, 26, 0.78) 100%);
-  overflow-y: auto;
+  background: linear-gradient(180deg, rgba(4, 14, 24, 0.68) 0%, rgba(4, 14, 24, 0.04) 36%, rgba(4, 14, 24, 0.64) 100%);
 }
 
 .title-top, .title-bottom, .vessel-card {
@@ -178,50 +189,45 @@ html, body, #app {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 14px;
+  gap: 12px;
   flex-shrink: 0;
-}
-
-.title-middle {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  pointer-events: none;
 }
 
 .brand-kicker {
   display: block;
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   font-weight: 700;
-  letter-spacing: 0.22em;
+  letter-spacing: 0.18em;
   text-transform: uppercase;
   color: var(--accent-amber);
-  margin-bottom: 4px;
+  margin-bottom: 2px;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.6);
 }
 
 .hero-title {
-  font-size: clamp(2.1rem, 5vw, 4.2rem);
+  font-size: clamp(1.75rem, 4.4vw, 3.6rem);
   font-weight: 800;
-  line-height: 0.96;
-  letter-spacing: 0.04em;
-  text-shadow: 0 8px 30px rgba(0, 0, 0, 0.45);
+  line-height: 1.0;
+  letter-spacing: 0.03em;
+  text-shadow: 0 4px 22px rgba(0, 0, 0, 0.72);
 }
 
 .hero-tagline {
-  margin-top: 6px;
-  max-width: 440px;
-  font-size: clamp(0.84rem, 1.3vw, 0.96rem);
-  line-height: 1.38;
+  margin-top: 5px;
+  max-width: 450px;
+  font-size: clamp(0.8rem, 1.2vw, 0.92rem);
+  line-height: 1.35;
   color: var(--text-muted);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.65);
 }
 
 .top-utils {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .chip-btn, .icon-btn {
@@ -229,24 +235,26 @@ html, body, #app {
   border: 1px solid var(--hairline);
   background: var(--surface-glass);
   backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   color: var(--text-main);
   font-family: var(--font-display);
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   font-weight: 600;
   cursor: pointer;
-  transition: background 0.16s ease, transform 0.14s ease, border-color 0.16s ease;
+  transition: background 0.15s ease, transform 0.12s ease, border-color 0.15s ease;
   flex-shrink: 0;
 }
 
 .chip-btn {
-  padding: 7px 13px;
+  min-height: 38px;
+  padding: 6px 13px;
   border-radius: var(--radius-pill);
   white-space: nowrap;
 }
 
 .icon-btn {
-  width: 36px;
-  height: 36px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
   display: inline-flex;
   align-items: center;
@@ -258,16 +266,50 @@ html, body, #app {
   transform: translateY(-1px);
 }
 
-.icon-btn.active {
+.chip-btn.active, .icon-btn.active {
   background: rgba(34, 211, 238, 0.24);
-  border-color: rgba(34, 211, 238, 0.72);
+  border-color: rgba(34, 211, 238, 0.78);
   color: var(--accent-cyan);
 }
 
-/* Right floating vessel spec panel inside flex middle row */
+.icon-btn.pulse-warn {
+  background: rgba(245, 158, 11, 0.34);
+  border-color: #fbbf24;
+  color: #fde68a;
+  animation: pulseWarn 0.9s infinite alternate;
+}
+
+@keyframes pulseWarn {
+  from { transform: scale(1); box-shadow: 0 0 0 rgba(245, 158, 11, 0); }
+  to { transform: scale(1.09); box-shadow: 0 0 16px rgba(245, 158, 11, 0.65); }
+}
+
+.title-middle {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.marina-hint {
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: rgba(244, 248, 251, 0.74);
+  background: rgba(6, 18, 29, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 5px 12px;
+  border-radius: var(--radius-pill);
+  align-self: flex-end;
+  margin-bottom: 4px;
+}
+
+/* Vessel specification panel */
 .vessel-card {
-  width: min(292px, 34vw);
-  padding: clamp(12px, 1.8vh, 18px) 18px;
+  width: min(286px, 34vw);
+  padding: 14px 16px;
   border-radius: var(--radius-lg);
 }
 
@@ -275,50 +317,50 @@ html, body, #app {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .vessel-cls {
-  font-size: 0.68rem;
-  font-weight: 600;
+  font-size: 0.66rem;
+  font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.12em;
   color: var(--accent-cyan);
 }
 
 .vessel-name {
-  font-size: clamp(1.2rem, 2vw, 1.45rem);
+  font-size: clamp(1.1rem, 1.8vw, 1.38rem);
   font-weight: 700;
-  margin-top: 2px;
+  margin-top: 1px;
 }
 
 .vessel-dot {
-  width: 11px;
-  height: 11px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
   background: var(--accent-amber);
   flex-shrink: 0;
 }
 
 .vessel-note {
-  margin: 6px 0 10px;
-  font-size: 0.8rem;
-  line-height: 1.35;
+  margin: 5px 0 10px;
+  font-size: 0.78rem;
+  line-height: 1.34;
   color: var(--text-muted);
 }
 
 .stat-rows {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
 }
 
 .stat-row {
   display: grid;
-  grid-template-columns: 72px 1fr 28px;
+  grid-template-columns: 68px 1fr 26px;
   align-items: center;
   gap: 8px;
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   color: var(--text-muted);
 }
 
@@ -334,18 +376,18 @@ html, body, #app {
   height: 100%;
   background: linear-gradient(90deg, var(--accent-cyan), #67e8f9);
   border-radius: var(--radius-pill);
-  transition: width 0.28s ease;
+  transition: width 0.25s ease;
 }
 
 .stat-row b {
   font-family: var(--font-num);
-  font-size: 0.9rem;
+  font-size: 0.84rem;
   color: var(--text-main);
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
 
-/* Bottom launch dock */
+/* Bottom Launch Dock */
 .title-bottom {
   display: flex;
   flex-direction: column;
@@ -356,47 +398,52 @@ html, body, #app {
 .dock-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px 22px;
+  gap: 8px 18px;
   align-items: flex-end;
 }
 
 .selector-group {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
+  min-width: 0;
+}
+
+.fleet-group {
+  flex: 1 1 320px;
 }
 
 .sel-label {
-  font-size: 0.66rem;
+  font-size: 0.64rem;
   font-weight: 700;
-  letter-spacing: 0.18em;
+  letter-spacing: 0.16em;
   color: var(--text-muted);
 }
 
 .pill-strip {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
 }
 
 .pill {
   appearance: none;
   border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(8, 22, 34, 0.68);
-  backdrop-filter: blur(8px);
+  background: rgba(255, 255, 255, 0.06);
   color: var(--text-muted);
   font-family: var(--font-display);
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   font-weight: 600;
-  padding: 6px 12px;
+  min-height: 34px;
+  padding: 5px 11px;
   border-radius: var(--radius-pill);
   cursor: pointer;
-  transition: all 0.16s ease;
+  transition: all 0.14s ease;
   white-space: nowrap;
 }
 
 .pill:hover {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.15);
   color: var(--text-main);
 }
 
@@ -411,12 +458,33 @@ html, body, #app {
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px 16px;
+  gap: 8px 16px;
+  padding-top: 2px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.launch-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
 }
 
 .mode-desc {
-  font-size: 0.84rem;
+  font-size: 0.8rem;
   color: var(--text-muted);
+}
+
+.record-pill {
+  font-family: var(--font-num);
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--accent-amber);
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  font-variant-numeric: tabular-nums;
 }
 
 .btn-primary, .btn-secondary {
@@ -425,37 +493,38 @@ html, body, #app {
   border-radius: var(--radius-pill);
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 0.92rem;
-  letter-spacing: 0.06em;
-  padding: 11px 24px;
+  font-size: 0.9rem;
+  letter-spacing: 0.05em;
+  min-height: 44px;
+  padding: 10px 22px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 9px;
-  transition: transform 0.15s ease, filter 0.18s ease, background 0.18s ease;
+  gap: 8px;
+  transition: transform 0.14s ease, filter 0.16s ease, background 0.16s ease;
   white-space: nowrap;
 }
 
 .btn-primary {
   background: linear-gradient(135deg, #fbbf24, #f97316);
   color: #081520;
-  box-shadow: 0 10px 26px rgba(245, 158, 11, 0.35);
+  box-shadow: 0 8px 22px rgba(245, 158, 11, 0.35);
 }
 
 .btn-primary:hover {
-  transform: translateY(-2px);
+  transform: translateY(-1px);
   filter: brightness(1.06);
 }
 
 .btn-secondary {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.11);
   border: 1px solid var(--hairline);
   color: var(--text-main);
 }
 
 .btn-secondary:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.2);
 }
 
 /* --- Active In-Game HUD --- */
@@ -473,18 +542,25 @@ html, body, #app {
 .hud-top {
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: nowrap;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+}
+
+.hud-top-left {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
 }
 
 .hud-metrics {
   display: flex;
   align-items: center;
-  gap: clamp(8px, 1.1vw, 14px);
-  padding: 8px clamp(10px, 1.4vw, 16px);
+  gap: clamp(7px, 1vw, 13px);
+  padding: 7px clamp(9px, 1.3vw, 15px);
   border-radius: var(--radius-md);
-  min-width: 0;
 }
 
 .metric {
@@ -494,15 +570,15 @@ html, body, #app {
 }
 
 .m-label {
-  font-size: 0.6rem;
+  font-size: 0.58rem;
   font-weight: 700;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.12em;
   color: var(--text-muted);
 }
 
 .m-val {
   font-family: var(--font-num);
-  font-size: clamp(1rem, 1.7vw, 1.24rem);
+  font-size: clamp(0.92rem, 1.55vw, 1.18rem);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   margin-top: 2px;
@@ -514,98 +590,123 @@ html, body, #app {
 
 .divider-v {
   width: 1px;
-  height: 24px;
+  height: 22px;
   background: rgba(255, 255, 255, 0.14);
   flex-shrink: 0;
 }
 
 .compass-pill {
-  padding: 7px 14px;
+  padding: 7px 12px;
   border-radius: var(--radius-pill);
   font-family: var(--font-num);
-  font-size: 0.96rem;
+  font-size: 0.88rem;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.05em;
   font-variant-numeric: tabular-nums;
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.way-arrow {
+  color: var(--accent-cyan);
+  transition: transform 0.1s linear;
+  flex-shrink: 0;
 }
 
 .compass-sep { opacity: 0.45; }
+
+.fps-badge {
+  font-size: 0.72rem;
+  color: var(--accent-green);
+  background: rgba(34, 197, 94, 0.15);
+  border: 1px solid rgba(34, 197, 94, 0.4);
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  margin-left: 3px;
+}
 
 .hud-actions {
   display: flex;
   align-items: center;
   gap: 6px;
   pointer-events: auto;
-  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.show-touch-only {
+  display: none;
+}
+
+.hud.touch-active .show-touch-only {
+  display: inline-flex;
 }
 
 /* Center transient banners */
 .hud-banner {
   position: absolute;
-  top: calc(var(--safe-t) + 56px);
+  top: calc(var(--safe-t) + 52px);
   left: 50%;
   transform: translateX(-50%);
-  padding: 8px 20px;
+  padding: 7px 18px;
   border-radius: var(--radius-pill);
-  background: rgba(8, 22, 34, 0.84);
-  border: 1px solid rgba(34, 211, 238, 0.5);
+  background: rgba(7, 20, 32, 0.88);
+  border: 1px solid rgba(34, 211, 238, 0.55);
   color: var(--accent-cyan);
   font-weight: 800;
-  letter-spacing: 0.14em;
-  font-size: 0.88rem;
+  letter-spacing: 0.12em;
+  font-size: 0.82rem;
   white-space: nowrap;
-  animation: popIn 0.25s ease;
+  animation: popIn 0.22s ease;
 }
 
 .hud-alert {
   position: absolute;
-  top: calc(var(--safe-t) + 102px);
+  top: calc(var(--safe-t) + 92px);
   left: 50%;
   transform: translateX(-50%);
-  padding: 6px 18px;
+  padding: 6px 16px;
   border-radius: var(--radius-pill);
-  background: rgba(127, 29, 29, 0.88);
-  border: 1px solid rgba(248, 113, 113, 0.7);
+  background: rgba(127, 29, 29, 0.90);
+  border: 1px solid rgba(248, 113, 113, 0.75);
   color: #fff;
   font-weight: 700;
-  letter-spacing: 0.14em;
-  font-size: 0.82rem;
+  letter-spacing: 0.1em;
+  font-size: 0.78rem;
   white-space: nowrap;
 }
 
 .hud-combo {
   position: absolute;
   right: var(--safe-r);
-  top: calc(var(--safe-t) + 56px);
+  top: calc(var(--safe-t) + 54px);
   text-align: right;
 }
 
 .combo-num {
   display: block;
   font-family: var(--font-num);
-  font-size: 2.1rem;
-  font-weight: 700;
+  font-size: 1.95rem;
+  font-weight: 800;
   line-height: 1;
   color: var(--accent-amber);
   text-shadow: 0 4px 16px rgba(245, 158, 11, 0.45);
 }
 
 .combo-lbl {
-  font-size: 0.65rem;
-  letter-spacing: 0.18em;
+  font-size: 0.62rem;
+  letter-spacing: 0.16em;
   color: var(--text-muted);
 }
 
-/* --- Unified Bottom HUD Row (Mathematically prevents overlap across ALL viewports!) --- */
+/* --- Unified Bottom HUD Row --- */
 .hud-bottom {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
   min-width: 0;
 }
@@ -614,34 +715,43 @@ html, body, #app {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 8px;
+  gap: 7px;
   pointer-events: auto;
   flex-shrink: 0;
 }
 
 .radar-wrap {
-  width: clamp(106px, 16vh, 148px);
-  padding: 5px 5px 6px;
+  width: clamp(98px, 14vh, 138px);
+  padding: 4px 4px 5px;
   border-radius: var(--radius-md);
   display: flex;
   flex-direction: column;
   align-items: center;
 }
 
+.hud.touch-active .radar-wrap {
+  width: 84px;
+  padding: 3px;
+}
+
+.hud.touch-active .radar-label {
+  display: none;
+}
+
 #radar-canvas {
   width: 100%;
   height: auto;
-  aspect-ratio: 144 / 152;
+  aspect-ratio: 136 / 144;
   border-radius: 7px;
-  background: rgba(4, 15, 25, 0.78);
+  background: rgba(4, 15, 25, 0.8);
   display: block;
 }
 
 .radar-label {
-  margin-top: 4px;
-  font-size: 0.6rem;
+  margin-top: 3px;
+  font-size: 0.58rem;
   font-weight: 700;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.1em;
   color: var(--accent-cyan);
   text-align: center;
   white-space: nowrap;
@@ -655,18 +765,24 @@ html, body, #app {
   border-radius: var(--radius-pill);
 }
 
+.hud.touch-active .cam-strip,
+.hud.touch-active .hud-hint {
+  display: none;
+}
+
 .cam-btn {
   appearance: none;
   border: none;
   background: transparent;
   color: var(--text-muted);
   font-family: var(--font-display);
-  font-size: 0.7rem;
+  font-size: 0.72rem;
   font-weight: 600;
-  padding: 4px 8px;
+  min-height: 30px;
+  padding: 4px 10px;
   border-radius: var(--radius-pill);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: all 0.14s ease;
   white-space: nowrap;
 }
 
@@ -680,27 +796,24 @@ html, body, #app {
   color: #061826;
 }
 
-/* Center subtle controls pill — flex-shrunk cleanly, readable even over white boat wake! */
 .hud-hint {
-  padding: 5px 13px;
+  padding: 5px 12px;
   border-radius: var(--radius-pill);
-  font-size: 0.7rem;
+  font-size: 0.69rem;
   font-weight: 500;
-  letter-spacing: 0.03em;
   color: rgba(244, 248, 251, 0.88);
   white-space: nowrap;
   flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
-  margin-bottom: 2px;
 }
 
-/* Bottom Right: Gauges & Speedo */
-.hud-bottom-right {
+/* Telemetry Gauges & Speedometer */
+.hud-telemetry {
   display: flex;
   align-items: center;
-  gap: clamp(8px, 1vw, 14px);
-  padding: clamp(8px, 1.3vh, 12px) clamp(10px, 1.4vw, 16px);
+  gap: 12px;
+  padding: 10px 14px;
   border-radius: var(--radius-lg);
   flex-shrink: 0;
 }
@@ -708,18 +821,18 @@ html, body, #app {
 .gauge-bars {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  width: clamp(114px, 12vw, 144px);
+  gap: 6px;
+  width: 132px;
 }
 
 .g-row {
   display: grid;
-  grid-template-columns: 36px 1fr 32px;
+  grid-template-columns: 36px 1fr 30px;
   align-items: center;
   gap: 5px;
-  font-size: 0.64rem;
+  font-size: 0.62rem;
   font-weight: 700;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   color: var(--text-muted);
 }
 
@@ -735,7 +848,7 @@ html, body, #app {
   height: 100%;
   width: 100%;
   border-radius: var(--radius-pill);
-  transition: width 0.12s linear;
+  transition: width 0.1s linear;
 }
 
 .fill-fuel { background: linear-gradient(90deg, #f97316, #fbbf24); }
@@ -744,7 +857,7 @@ html, body, #app {
 
 .g-row b {
   font-family: var(--font-num);
-  font-size: 0.82rem;
+  font-size: 0.78rem;
   color: var(--text-main);
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -752,8 +865,8 @@ html, body, #app {
 
 .speedo-arc {
   position: relative;
-  width: clamp(82px, 9vw, 110px);
-  height: clamp(66px, 7.2vw, 88px);
+  width: 98px;
+  height: 78px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -771,108 +884,277 @@ html, body, #app {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding-top: 10px;
+  padding-top: 8px;
 }
 
 #hud-speed {
   font-family: var(--font-num);
-  font-size: clamp(1.65rem, 2.6vw, 2.2rem);
-  font-weight: 700;
+  font-size: 1.85rem;
+  font-weight: 800;
   line-height: 0.9;
   font-variant-numeric: tabular-nums;
 }
 
 .speedo-readout small {
-  font-size: 0.6rem;
+  font-size: 0.58rem;
   font-weight: 700;
-  letter-spacing: 0.18em;
+  letter-spacing: 0.14em;
   color: var(--accent-cyan);
   margin-top: 2px;
 }
 
-/* --- Touch / On-Screen Driving Pads (cleanly stacked ABOVE bottom bar!) --- */
-.touch-controls {
-  display: none;
-  margin-top: auto;
-  margin-bottom: 10px;
-  width: 100%;
-  justify-content: space-between;
-  align-items: flex-end;
+/* --- Touch Thumb Zones & Virtual Analog Steering Wheel --- */
+.touch-zone {
+  pointer-events: auto;
+  flex-shrink: 0;
+}
+
+.steer-wheel-pad {
+  position: relative;
+  width: 106px;
+  height: 106px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  cursor: grab;
+}
+
+.steer-ring {
+  position: absolute;
+  inset: 10px;
+  border-radius: 50%;
+  border: 2px dashed rgba(34, 211, 238, 0.35);
   pointer-events: none;
 }
 
-.hud.show-touch .touch-controls {
+.steer-nub {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #38bdf8, #0284c7);
+  border: 2px solid rgba(255, 255, 255, 0.7);
+  color: #04131f;
   display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  transition: transform 0.04s linear;
 }
 
-.hud.show-touch .hud-hint {
-  display: none;
-}
-
-.touch-cluster {
+.touch-cluster, .touch-pedals {
   display: flex;
-  gap: 8px;
-  pointer-events: auto;
+  align-items: flex-end;
+  gap: 7px;
 }
 
 .touch-btn {
-  width: clamp(46px, 6.2vh, 56px);
-  height: clamp(46px, 6.2vh, 56px);
+  width: 52px;
+  height: 52px;
   border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  background: rgba(8, 22, 34, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  background: rgba(8, 22, 34, 0.78);
   color: #fff;
-  font-size: 1.1rem;
+  font-size: 1.08rem;
   font-weight: 700;
   backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   cursor: pointer;
   touch-action: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
-.touch-btn:active {
-  transform: scale(0.94);
-  background: rgba(34, 211, 238, 0.5);
+.touch-btn:active, .touch-btn.held {
+  transform: scale(0.93);
+  background: rgba(34, 211, 238, 0.55);
 }
 
 .touch-btn.primary {
+  width: 58px;
+  height: 58px;
   background: rgba(34, 211, 238, 0.34);
-  border-color: rgba(34, 211, 238, 0.6);
+  border-color: rgba(34, 211, 238, 0.7);
+}
+
+.touch-btn.primary.autogas-on {
+  background: rgba(34, 197, 94, 0.38);
+  border-color: #4ade80;
 }
 
 .touch-btn.boost {
-  background: rgba(245, 158, 11, 0.38);
-  border-color: rgba(245, 158, 11, 0.65);
+  background: rgba(245, 158, 11, 0.40);
+  border-color: rgba(245, 158, 11, 0.75);
 }
 
-/* Modals */
+/* Compact center telemetry when touch controls occupy left & right thumb corners! */
+.hud.touch-active .hud-telemetry {
+  flex-direction: column-reverse;
+  gap: 4px;
+  padding: 6px 9px;
+  border-radius: var(--radius-md);
+}
+
+.hud.touch-active .speedo-arc {
+  width: 72px;
+  height: 52px;
+}
+
+.hud.touch-active #hud-speed {
+  font-size: 1.35rem;
+}
+
+.hud.touch-active .gauge-bars {
+  width: 96px;
+  gap: 3px;
+}
+
+.hud.touch-active .g-row {
+  grid-template-columns: 28px 1fr;
+  font-size: 0.54rem;
+  gap: 4px;
+}
+
+.hud.touch-active .g-row b {
+  display: none;
+}
+
+.hud.touch-active .g-track {
+  height: 5px;
+}
+
+/* --- Modals & Full Options Panel --- */
 .modal-overlay {
-  background: rgba(4, 12, 20, 0.68);
+  background: rgba(4, 12, 20, 0.72);
   backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
 
 .modal-card {
-  width: min(510px, 94vw);
-  max-height: 92dvh;
+  width: min(500px, 94vw);
+  max-height: 90dvh;
   overflow-y: auto;
-  padding: clamp(18px, 3vh, 28px);
+  padding: clamp(16px, 2.6vh, 24px);
   border-radius: var(--radius-lg);
   text-align: center;
 }
 
+.settings-card {
+  width: min(680px, 95vw);
+  padding: 16px 20px;
+  text-align: left;
+}
+
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
 .modal-card h2 {
-  font-size: clamp(1.35rem, 3vw, 1.75rem);
+  font-size: clamp(1.15rem, 2.4vw, 1.45rem);
   font-weight: 800;
-  letter-spacing: 0.08em;
-  margin-bottom: 16px;
+  letter-spacing: 0.06em;
+  margin-bottom: 12px;
+}
+
+.modal-header h2 {
+  margin-bottom: 0;
+}
+
+.settings-sections {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 9px;
+  margin-bottom: 12px;
+}
+
+.set-group {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: var(--radius-md);
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.set-group h3 {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: var(--accent-cyan);
+}
+
+.set-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.set-row label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.set-row label b {
+  font-family: var(--font-num);
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+}
+
+.seg-control {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  background: rgba(0, 0, 0, 0.28);
+  padding: 2px;
+  border-radius: 9px;
+}
+
+.seg-control button {
+  flex: 1 1 auto;
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-display);
+  font-size: 0.71rem;
+  font-weight: 600;
+  min-height: 26px;
+  padding: 3px 7px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.seg-control button.active {
+  background: var(--accent-cyan);
+  color: #051622;
+}
+
+input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent-cyan);
+  height: 6px;
+  cursor: pointer;
 }
 
 .controls-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 10px 14px;
-  margin-bottom: 20px;
+  gap: 9px 14px;
+  margin-bottom: 18px;
   text-align: left;
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   color: var(--text-muted);
 }
 
@@ -884,35 +1166,47 @@ html, body, #app {
 
 .controls-grid kbd {
   font-family: var(--font-num);
-  font-size: 0.86rem;
+  font-size: 0.84rem;
   color: var(--accent-cyan);
   font-weight: 700;
 }
 
 .results-stars {
-  font-size: 1.9rem;
-  letter-spacing: 0.2em;
+  font-size: 1.85rem;
+  letter-spacing: 0.18em;
   color: var(--accent-amber);
+  margin-bottom: 4px;
+}
+
+.best-badge {
+  display: inline-block;
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: #081520;
+  background: var(--accent-amber);
+  padding: 3px 12px;
+  border-radius: var(--radius-pill);
   margin-bottom: 6px;
 }
 
 .results-stats {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 10px;
-  margin: 14px 0 20px;
+  gap: 8px;
+  margin: 12px 0 18px;
 }
 
 .r-stat {
   background: rgba(255, 255, 255, 0.06);
   border-radius: var(--radius-md);
-  padding: 10px;
+  padding: 9px;
 }
 
 .r-stat span {
   display: block;
-  font-size: 0.7rem;
-  letter-spacing: 0.12em;
+  font-size: 0.68rem;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--text-muted);
 }
@@ -920,7 +1214,7 @@ html, body, #app {
 .r-stat b {
   display: block;
   font-family: var(--font-num);
-  font-size: 1.35rem;
+  font-size: 1.25rem;
   margin-top: 2px;
   font-variant-numeric: tabular-nums;
 }
@@ -929,7 +1223,7 @@ html, body, #app {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 10px;
+  gap: 9px;
 }
 
 @keyframes popIn {
@@ -937,80 +1231,208 @@ html, body, #app {
   to { opacity: 1; transform: translate(-50%, 0) scale(1); }
 }
 
-/* --- Responsive Breakpoints (Zero clipping/overlap from 390px phone to 4K!) --- */
-@media (max-width: 1240px) {
-  .hud-hint {
-    display: none;
-  }
+/* --- Responsive Breakpoints (Zero clipping on 390x844 Portrait, 844x390 Landscape, Tablet & 4K!) --- */
+@media (max-width: 1180px) {
+  .hud-hint { display: none; }
 }
 
-@media (max-width: 1024px) {
-  .compass-pill {
+/* Compact Mobile / Tablet Marina — Keeps Boat Specs VISIBLE as a sleek compact strip! */
+@media (max-width: 860px), (max-height: 520px) {
+  .hero-tagline, .marina-hint {
     display: none;
+  }
+  .title-middle {
+    align-items: flex-end;
+    justify-content: flex-start;
   }
   .vessel-card {
-    padding: 12px 14px;
-    width: min(260px, 34vw);
+    width: 100%;
+    max-width: 480px;
+    padding: 8px 12px;
   }
   .vessel-note {
     display: none;
   }
+  .stat-rows {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 6px;
+    margin-top: 5px;
+  }
+  .stat-row {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    font-size: 0.62rem;
+  }
+  .stat-row .bar {
+    width: 100%;
+    height: 4px;
+  }
+  .stat-row b {
+    font-size: 0.72rem;
+  }
+  .glass-dock {
+    padding: 9px 12px;
+  }
+  .pill {
+    min-height: 30px;
+    padding: 4px 9px;
+    font-size: 0.72rem;
+  }
 }
 
-@media (max-height: 660px) {
-  .radar-wrap {
-    width: 104px;
+/* Short Landscape Phone (e.g. 844x390) */
+@media (max-height: 460px) {
+  .title-screen {
+    gap: 4px;
   }
-  .radar-label {
-    display: none;
+  .hero-title {
+    font-size: 1.45rem;
   }
-  .vessel-note {
-    display: none;
+  .vessel-card {
+    max-width: 360px;
+    padding: 6px 10px;
   }
-  .hero-tagline {
-    display: none;
+  .dock-row {
+    gap: 5px 12px;
   }
-  .hud-hint {
-    display: none;
+  .title-bottom {
+    gap: 6px;
   }
-}
-
-@media (max-width: 820px) {
-  .title-middle {
-    display: none;
-  }
-  .radar-wrap {
-    display: none;
-  }
-  .cam-strip {
-    flex-wrap: wrap;
-    max-width: 58vw;
-    border-radius: var(--radius-md);
-  }
-  .cam-btn {
-    padding: 4px 7px;
-    font-size: 0.66rem;
-  }
-  .gauge-bars {
-    width: 96px;
+  .btn-primary {
+    min-height: 38px;
+    padding: 7px 18px;
+    font-size: 0.84rem;
   }
   .hud-metrics {
-    padding: 6px 10px;
+    padding: 5px 9px;
+    gap: 6px;
+  }
+  .m-val {
+    font-size: 0.9rem;
+  }
+  .compass-pill {
+    padding: 5px 10px;
+    font-size: 0.78rem;
+  }
+  #hud-heading, .compass-sep {
+    display: none;
+  }
+  .hud.touch-active .hud-telemetry {
+    flex-direction: row;
+    align-items: center;
     gap: 8px;
+    padding: 4px 10px;
+  }
+  .hud.touch-active .speedo-arc {
+    width: 64px;
+    height: 48px;
+  }
+  .hud.touch-active #hud-speed {
+    font-size: 1.2rem;
+  }
+  .hud.touch-active .gauge-bars {
+    width: 82px;
+  }
+  .steer-wheel-pad {
+    width: 90px;
+    height: 90px;
+  }
+  .touch-btn {
+    width: 46px;
+    height: 46px;
+  }
+  .touch-btn.primary {
+    width: 50px;
+    height: 50px;
+  }
+}
+
+/* Narrow Portrait Phone (e.g. 390x844) */
+@media (max-width: 540px) {
+  .hide-xs {
+    display: none !important;
+  }
+  .title-top {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .brand-header {
+    display: flex;
+    flex-direction: column;
+  }
+  .hero-title {
+    font-size: 1.75rem;
+  }
+  .top-utils {
+    justify-content: flex-start;
+    gap: 5px;
+    width: 100%;
+  }
+  .top-utils .chip-btn {
+    min-height: 32px;
+    padding: 4px 10px;
+    font-size: 0.72rem;
+  }
+  .top-utils .icon-btn {
+    width: 34px;
+    height: 34px;
   }
   .hud-top {
     flex-wrap: wrap;
+    gap: 6px;
   }
-  .touch-controls {
-    display: flex;
+  .compass-pill {
+    padding: 6px 10px;
+    font-size: 0.8rem;
   }
-}
-
-@media (pointer: coarse) {
-  .touch-controls {
-    display: flex;
+  .icon-btn {
+    width: 36px;
+    height: 36px;
   }
-  .hud-hint {
-    display: none;
+  .hud-actions {
+    gap: 4px;
+  }
+  .steer-wheel-pad {
+    width: 92px;
+    height: 92px;
+  }
+  .steer-nub {
+    width: 40px;
+    height: 40px;
+  }
+  .touch-pedals {
+    gap: 5px;
+  }
+  .touch-btn {
+    width: 44px;
+    height: 44px;
+    font-size: 0.98rem;
+  }
+  .touch-btn.primary {
+    width: 48px;
+    height: 48px;
+  }
+  .hud.touch-active .hud-telemetry {
+    padding: 5px 7px;
+  }
+  .hud.touch-active .gauge-bars {
+    width: 76px;
+  }
+  .hud.touch-active .speedo-arc {
+    width: 62px;
+    height: 46px;
+  }
+  .hud.touch-active #hud-speed {
+    font-size: 1.18rem;
+  }
+  .launch-row .btn-primary {
+    width: 100%;
+  }
+  .controls-grid {
+    grid-template-columns: 1fr;
   }
 }

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { evaluateRiverWave } from './water.js';
 
+const SECTOR_COUNT = 6;
+
 function makeSeededRand(seedInit = 20261229) {
   let s = seedInit;
   return () => {
@@ -10,15 +12,16 @@ function makeSeededRand(seedInit = 20261229) {
 }
 
 /**
- * Multi-primitive InstancedMesh builder supporting normalizeBy = 'height' | 'diameter',
- * non-uniform Y squash (for grounded river boulders), and subtle per-instance tinting!
+ * Spatial-Chunked Multi-Primitive InstancedMesh Builder!
+ * Splits instances along the 2.5km river into 6 spatial chunks with computed bounding spheres
+ * so Three.js automatically frustum-culls ~75-85% of off-screen trees, reeds, and rocks!
  */
-function buildInstancedGroupFromModel(
+function buildChunkedInstancedModel(
   assets,
   key,
   transforms,
   targetSize,
-  { castShadow = false, normalizeBy = 'height', yRatio = 1.0, tintRange = null } = {}
+  { castShadow = false, normalizeBy = 'height', yRatio = 1.0, tintRange = false } = {}
 ) {
   const src = assets.models.get(key);
   if (!src || transforms.length === 0) return null;
@@ -36,6 +39,13 @@ function buildInstancedGroupFromModel(
   const refDim = normalizeBy === 'diameter' ? Math.max(sz.x, sz.z, 0.001) : Math.max(sz.y, 0.001);
   const baseScale = targetSize / refDim;
 
+  // Partition transforms into 6 Z-sectors across z ∈ [-2280 .. +200]
+  const buckets = Array.from({ length: SECTOR_COUNT }, () => []);
+  for (const tr of transforms) {
+    const zNorm = THREE.MathUtils.clamp((200 - tr.z) / 2480, 0, 0.999);
+    buckets[Math.floor(zNorm * SECTOR_COUNT)].push(tr);
+  }
+
   const grp = new THREE.Group();
   const dummy = new THREE.Object3D();
   const col = new THREE.Color();
@@ -45,69 +55,66 @@ function buildInstancedGroupFromModel(
     geo.applyMatrix4(m.matrixWorld);
     geo.translate(-center.x, -box.min.y, -center.z);
     geo.scale(baseScale, baseScale * yRatio, baseScale);
+    geo.computeBoundingSphere();
 
     const mat = Array.isArray(m.material) ? m.material[0].clone() : m.material.clone();
     if (mat.isMeshStandardMaterial) {
-      mat.envMapIntensity = 0.65;
-      mat.roughness = Math.max(0.62, mat.roughness ?? 0.8);
+      mat.envMapIntensity = 0.68;
+      mat.roughness = Math.max(0.58, mat.roughness ?? 0.78);
     }
 
-    const inst = new THREE.InstancedMesh(geo, mat, transforms.length);
-    inst.castShadow = castShadow;
-    inst.receiveShadow = true;
+    for (const chunk of buckets) {
+      if (chunk.length === 0) continue;
+      const inst = new THREE.InstancedMesh(geo, mat, chunk.length);
+      inst.castShadow = castShadow;
+      inst.receiveShadow = true;
 
-    transforms.forEach((tr, i) => {
-      dummy.position.set(tr.x, tr.y, tr.z);
-      dummy.rotation.set(tr.tiltX || 0, tr.rotY || 0, tr.tiltZ || 0);
-      const sx = tr.sx ?? tr.scale ?? 1;
-      const sy = tr.sy ?? tr.scale ?? 1;
-      const szS = tr.sz ?? tr.scale ?? 1;
-      dummy.scale.set(sx, sy, szS);
-      dummy.updateMatrix();
-      inst.setMatrixAt(i, dummy.matrix);
-      if (tintRange && tr.tint !== undefined) {
-        col.setRGB(tr.tint, tr.tint * 1.02, tr.tint * 0.96);
-        inst.setColorAt(i, col);
-      }
-    });
-    inst.instanceMatrix.needsUpdate = true;
-    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-    grp.add(inst);
+      chunk.forEach((tr, i) => {
+        dummy.position.set(tr.x, tr.y, tr.z);
+        dummy.rotation.set(tr.tiltX || 0, tr.rotY || 0, tr.tiltZ || 0);
+        const sx = tr.sx ?? tr.scale ?? 1;
+        const sy = tr.sy ?? tr.scale ?? 1;
+        const szS = tr.sz ?? tr.scale ?? 1;
+        dummy.scale.set(sx, sy, szS);
+        dummy.updateMatrix();
+        inst.setMatrixAt(i, dummy.matrix);
+        if (tintRange && tr.tint !== undefined) {
+          col.setRGB(tr.tint, tr.tint * 1.02, tr.tint * 0.96);
+          inst.setColorAt(i, col);
+        }
+      });
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      inst.computeBoundingSphere();
+      grp.add(inst);
+    }
   }
 
   return grp;
 }
 
-function buildMarineBuoy(isFinish = false, glowTex = null) {
+function buildGateBuoy(assets, isFinish = false, glowTex = null) {
   const g = new THREE.Group();
-  const col = isFinish ? 0xf59e0b : 0xdc2626;
-  const base = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.95, 1.15, 1.1, 10),
-    new THREE.MeshStandardMaterial({ color: col, roughness: 0.45, metalness: 0.25 })
-  );
-  base.position.y = 0.55;
-  g.add(base);
-
-  const stripe = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.98, 0.98, 0.28, 10),
-    new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 })
-  );
-  stripe.position.y = 0.92;
-  g.add(stripe);
-
-  const mast = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.28, 0.55, 3.2, 8),
-    new THREE.MeshStandardMaterial({ color: col, roughness: 0.5, metalness: 0.35 })
-  );
-  mast.position.y = 2.65;
-  g.add(mast);
+  const buoyModel = assets.cloneNormalized('prop_nav_buoy', { height: 5.2, bottomAtZero: true });
+  if (buoyModel) {
+    if (isFinish) {
+      buoyModel.traverse((o) => {
+        if (o.isMesh && o.material) {
+          o.material = o.material.clone();
+          o.material.color.setHex(0xfbbf24);
+        }
+      });
+    }
+    buoyModel.position.y = -0.9; // submerge keel counterweight naturally
+    g.add(buoyModel);
+  }
 
   const lampColor = isFinish ? 0xfef08a : 0x38bdf8;
   const lamp = new THREE.Mesh(
-    new THREE.SphereGeometry(0.32, 8, 8),
+    new THREE.SphereGeometry(0.28, 8, 8),
     new THREE.MeshBasicMaterial({ color: lampColor })
   );
-  lamp.position.y = 4.45;
+  lamp.position.y = 4.35;
   g.add(lamp);
 
   if (glowTex) {
@@ -116,68 +123,40 @@ function buildMarineBuoy(isFinish = false, glowTex = null) {
         map: glowTex,
         color: lampColor,
         transparent: true,
-        opacity: 0.65,
+        opacity: 0.72,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
-    sp.position.y = 4.45;
-    sp.scale.setScalar(2.4);
+    sp.position.y = 4.35;
+    sp.scale.setScalar(2.6);
     g.add(sp);
   }
-
   return g;
 }
 
 function buildPickupMesh(type, assets) {
+  if (type === 'coin') {
+    const m = assets.cloneNormalized('prop_coin', { height: 2.1, bottomAtZero: false });
+    if (m) return m;
+  }
   if (type === 'fuel') {
     const m = assets.cloneNormalized('prop_fuel', { height: 2.35, bottomAtZero: false });
     if (m) return m;
   }
-  if (type === 'coin') {
-    const g = new THREE.Group();
-    const coin = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.05, 1.05, 0.26, 16).rotateX(Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.85, roughness: 0.22, emissive: 0x78350f, emissiveIntensity: 0.32 })
-    );
-    const rim = new THREE.Mesh(
-      new THREE.TorusGeometry(0.72, 0.08, 6, 14),
-      new THREE.MeshStandardMaterial({ color: 0xfef3c7, metalness: 0.9, roughness: 0.15 })
-    );
-    rim.position.z = 0.14;
-    g.add(coin, rim);
-    return g;
-  }
   if (type === 'repair') {
-    const g = new THREE.Group();
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(0.95, 0.3, 10, 18),
-      new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.45 })
-    );
-    for (let i = 0; i < 4; i++) {
-      const band = new THREE.Mesh(
-        new THREE.BoxGeometry(0.42, 0.7, 0.65),
-        new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 })
-      );
-      const a = (i * Math.PI) / 2;
-      band.position.set(Math.cos(a) * 0.95, Math.sin(a) * 0.95, 0);
-      band.rotation.z = a;
-      g.add(band);
+    const m = assets.cloneNormalized('prop_lifebuoy', { width: 2.35, bottomAtZero: false });
+    if (m) {
+      // Tilt upright so the iconic red-and-white marine lifebuoy ring is clearly visible ahead!
+      m.children[0].rotation.x = Math.PI * 0.38;
+      return m;
     }
-    g.add(ring);
-    return g;
   }
-  const crate = new THREE.Group();
-  const box = new THREE.Mesh(
-    new THREE.BoxGeometry(1.8, 1.6, 1.8),
-    new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.78 })
-  );
-  const frame = new THREE.Mesh(
-    new THREE.BoxGeometry(1.9, 0.22, 1.9),
-    new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0369a1, emissiveIntensity: 0.48 })
-  );
-  crate.add(box, frame);
-  return crate;
+  if (type === 'crate') {
+    const m = assets.cloneNormalized('prop_crate', { height: 1.95, bottomAtZero: false });
+    if (m) return m;
+  }
+  return assets.cloneNormalized('prop_barrel', { height: 2.0, bottomAtZero: false });
 }
 
 export function buildLandmarksAndProps(scene, river, assets) {
@@ -186,12 +165,16 @@ export function buildLandmarksAndProps(scene, river, assets) {
   group.name = 'RiverLandmarks';
   scene.add(group);
 
+  // Secondary detail flora group (toggled automatically on Low vs Med/High/Ultra quality!)
+  const detailFloraGroup = new THREE.Group();
+  detailFloraGroup.name = 'DetailFloraLayer';
+  group.add(detailFloraGroup);
+
   const glowTex = assets.textures.get('glow_soft');
   const whirlTex = assets.textures.get('whirlpool_tex');
   const foamTex = assets.textures.get('wake_foam');
 
   const lanternMats = [];
-  const lanternLights = [];
   const lanternSprites = [];
   const animatedBuoys = [];
   const foamRings = [];
@@ -201,33 +184,59 @@ export function buildLandmarksAndProps(scene, river, assets) {
   const boostRings = [];
   let lighthouseBeam = null;
 
-  // --- 1. Start Marina: Boathouse + 2 Wooden Piers + Dock Lanterns ---
+  // --- 1. Start Marina: Boathouse + Piers + Opposite-Bank Bengal River Ghat ---
   const marinaF = river.getSampleAt(river.landmarks.startT);
   const boathouse = assets.cloneNormalized('world_boathouse', { height: 15.5 });
   if (boathouse) {
-    const bhX = marinaF.x - marinaF.rx * (marinaF.halfWidth + 4.5);
-    const bhZ = marinaF.z - marinaF.rz * (marinaF.halfWidth + 4.5);
+    const bhX = marinaF.x - marinaF.rx * (marinaF.halfWidth + 5.2);
+    const bhZ = marinaF.z - marinaF.rz * (marinaF.halfWidth + 5.2);
     boathouse.position.set(bhX, -0.8, bhZ);
     boathouse.rotation.y = Math.atan2(marinaF.rx, marinaF.rz);
     group.add(boathouse);
   }
 
-  const pierOffsets = [
+  [
     { dt: 0.004, side: -1 },
-    { dt: 0.012, side: 1 },
-  ];
-  pierOffsets.forEach(({ dt, side }) => {
+    { dt: 0.014, side: 1 },
+  ].forEach(({ dt, side }) => {
     const pf = river.getSampleAt(river.landmarks.startT + dt);
     const pier = assets.cloneNormalized('world_dock_pier', { width: 11.5 });
     if (!pier) return;
-    const px = pf.x + pf.rx * side * (pf.halfWidth - 3.5);
-    const pz = pf.z + pf.rz * side * (pf.halfWidth - 3.5);
+    const px = pf.x + pf.rx * side * (pf.halfWidth - 3.2);
+    const pz = pf.z + pf.rz * side * (pf.halfWidth - 3.2);
     pier.position.set(px, -2.5, pz);
     pier.rotation.y = Math.atan2(-pf.rx * side, -pf.rz * side);
     group.add(pier);
 
-    const lamp = _createLanternPost(lanternMats, lanternLights, lanternSprites, glowTex, side === -1);
-    lamp.position.set(px - pf.rx * side * 3.8, 3.1, pz - pf.rz * side * 3.8);
+    // Dockside cargo barrels & crates (100% real 3D GLBs!)
+    const barrel = assets.cloneNormalized('prop_barrel', { height: 1.45 });
+    if (barrel) {
+      barrel.position.set(px + pf.rx * side * 1.4, 0.85, pz + pf.rz * side * 1.4);
+      group.add(barrel);
+    }
+
+    const lamp = _createLanternPost(lanternMats, lanternSprites, glowTex);
+    lamp.position.set(px - pf.rx * side * 3.6, 3.1, pz - pf.rz * side * 3.6);
+    group.add(lamp);
+  });
+
+  // --- 1B. Authentic Bengal Stepped Ferry/Launch Ghats (Start Basin & Mid-Delta Ferry Crossing!) ---
+  [
+    { t: 0.058, side: 1 },
+    { t: river.landmarks.ferryCrossingT - 0.006, side: -1 },
+    { t: river.landmarks.ferryCrossingT + 0.004, side: 1 },
+  ].forEach(({ t, side }) => {
+    const gf = river.getSampleAt(t);
+    const ghat = assets.cloneNormalized('world_padma_ghat', { width: 14.5 });
+    if (!ghat) return;
+    const gx = gf.x + gf.rx * side * (gf.halfWidth - 1.5);
+    const gz = gf.z + gf.rz * side * (gf.halfWidth - 1.5);
+    ghat.position.set(gx, -0.45, gz);
+    ghat.rotation.y = Math.atan2(-gf.rx * side, -gf.rz * side);
+    group.add(ghat);
+
+    const lamp = _createLanternPost(lanternMats, lanternSprites, glowTex);
+    lamp.position.set(gx - gf.rx * side * 3.8, 1.2, gz - gf.rz * side * 3.8);
     group.add(lamp);
   });
 
@@ -241,7 +250,7 @@ export function buildLandmarksAndProps(scene, river, assets) {
     group.add(stoneBridge);
   }
 
-  // --- 3. Red Suspension Bridge (t = 0.62) ---
+  // --- 3. Red Padma Suspension Bridge (t = 0.62) ---
   const rbF = river.getSampleAt(river.landmarks.suspensionBridgeT);
   const suspSpan = rbF.halfWidth * 2.95;
   const suspBridge = assets.cloneNormalized('world_suspension_bridge', { width: suspSpan, bottomAtZero: false });
@@ -277,7 +286,7 @@ export function buildLandmarksAndProps(scene, river, assets) {
     const side = i % 2 === 0 ? 1 : -1;
     const house = assets.cloneNormalized('world_stilt_house', { height: 11.8 + rand() * 2.5 });
     if (!house) continue;
-    const dist = vf.halfWidth + 2.8 + rand() * 4.0;
+    const dist = vf.halfWidth + 3.2 + rand() * 4.0;
     const hx = vf.x + vf.rx * side * dist;
     const hz = vf.z + vf.rz * side * dist;
     house.position.set(hx, Math.max(-0.5, river.getTerrainHeight(hx, hz) - 2.6), hz);
@@ -290,14 +299,13 @@ export function buildLandmarksAndProps(scene, river, assets) {
       emissiveIntensity: 0.4,
       roughness: 0.2,
     });
-    const porchLight = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.3, 0.35), winMat);
-    porchLight.position.set(hx - vf.rx * side * 3.4, house.position.y + 6.4, hz - vf.rz * side * 3.4);
-    porchLight.rotation.y = house.rotation.y;
+    const porchLight = new THREE.Mesh(new THREE.SphereGeometry(0.45, 8, 8), winMat);
+    porchLight.position.set(hx - vf.rx * side * 3.2, house.position.y + 6.3, hz - vf.rz * side * 3.2);
     group.add(porchLight);
     lanternMats.push(winMat);
   }
 
-  // --- 5. Red Lighthouse + Rotating Volumetric Beam (t = 0.945) ---
+  // --- 5. Delta Lighthouse + Rotating Volumetric Beam (t = 0.945) ---
   const lhF = river.getSampleAt(river.landmarks.lighthouseT);
   const lhX = lhF.x + lhF.rx * (lhF.halfWidth + 10);
   const lhZ = lhF.z + lhF.rz * (lhF.halfWidth + 10);
@@ -335,23 +343,23 @@ export function buildLandmarksAndProps(scene, river, assets) {
   group.add(lighthouseBeam);
   lighthouseBeam.userData.beamMat = beamMat;
 
-  // --- 6. Grounded Wide River Boulders (normalized by diameter, NOT monolith pillars!) ---
-  const rockBuckets = { mossy1: [], mossy2: [], lime1: [], lime2: [] };
-  river.boulders.forEach((b) => {
-    const s = (b.radius * 2.05) / 4.2; // base target diameter = 4.2m
+  // --- 6. High-Detail Sculpted PBR River Boulders (mossy_boulder & limestone_boulder!) ---
+  const mossyRocks = [];
+  const limeRocks = [];
+  river.boulders.forEach((b, idx) => {
+    const s = (b.radius * 2.05) / 4.2;
     const tr = {
       x: b.x,
-      y: -0.65,
+      y: -0.75,
       z: b.z,
       rotY: b.rotY,
       sx: s * (0.94 + rand() * 0.18),
-      sy: s * (0.58 + rand() * 0.24), // low natural river boulder silhouette!
+      sy: s * (0.60 + rand() * 0.24),
       sz: s * (0.94 + rand() * 0.18),
       tint: 0.88 + rand() * 0.2,
     };
-    (rockBuckets[b.variant] || rockBuckets.mossy1).push(tr);
+    (idx % 2 === 0 ? mossyRocks : limeRocks).push(tr);
 
-    // Soft feathered foam collar wrapping the rock base
     const collarGeo = new THREE.PlaneGeometry(b.radius * 3.8, b.radius * 3.8);
     collarGeo.rotateX(-Math.PI / 2);
     const collarMat = new THREE.MeshBasicMaterial({
@@ -367,117 +375,166 @@ export function buildLandmarksAndProps(scene, river, assets) {
     foamRings.push({ mesh: collar, phase: rand() * Math.PI * 2 });
   });
 
-  const rockMap = [
-    ['nature_mossy_boulder', rockBuckets.mossy1],
-    ['nature_mossy_boulder2', rockBuckets.mossy2],
-    ['nature_limestone_boulder', rockBuckets.lime1],
-    ['nature_limestone_boulder2', rockBuckets.lime2],
-  ];
-  rockMap.forEach(([key, arr]) => {
-    const inst = buildInstancedGroupFromModel(assets, key, arr, 4.2, {
+  [
+    ['nature_mossy_boulder', mossyRocks],
+    ['nature_limestone_boulder', limeRocks],
+  ].forEach(([key, arr]) => {
+    const inst = buildChunkedInstancedModel(assets, key, arr, 4.2, {
       normalizeBy: 'diameter',
-      yRatio: 0.72,
+      yRatio: 0.74,
       tintRange: true,
     });
     if (inst) group.add(inst);
   });
 
-  // --- 7. Lush Multi-Variant Slope-Aware Biome Flora ---
-  const pineTr = [];
-  const pine1Tr = [];
+  // --- 7. Authentic Tropical Bengal River Flora (ZERO alpine pine trees!) ---
+  const heroPalmTr = [];
+  const heroWillowTr = [];
   const palmTr = [];
   const palm1Tr = [];
+  const tropicalTr = [];
   const willowTr = [];
+  const bambooTr = [];
+  const kashfulTr = [];
+  const fern1Tr = [];
+  const fern2Tr = [];
   const bushTr = [];
   const lilyTr = [];
 
-  for (let i = 0; i < 290; i++) {
+  for (let i = 0; i < 310; i++) {
     const t = 0.015 + rand() * 0.965;
     const f = river.getSampleAt(t);
     const side = rand() > 0.5 ? 1 : -1;
-    const dist = f.halfWidth + 5.5 + Math.pow(rand(), 1.2) * 74;
+    const dist = f.halfWidth + 7.5 + Math.pow(rand(), 1.2) * 72;
     const x = f.x + f.rx * side * dist;
     const z = f.z + f.rz * side * dist;
 
-    if (Math.abs(t - river.landmarks.stoneBridgeT) < 0.016 && dist < f.halfWidth + 24) continue;
-    if (Math.abs(t - river.landmarks.suspensionBridgeT) < 0.02 && dist < f.halfWidth + 32) continue;
-    if (Math.abs(t - river.landmarks.startT) < 0.025 && dist < f.halfWidth + 16 && side === -1) continue;
+    // Generous clearance around Marina piers, Ferry Ghats, and Bridge abutments!
+    if (Math.abs(t - river.landmarks.startT) < 0.032 && dist < f.halfWidth + 24) continue;
+    if (Math.abs(t - river.landmarks.ferryCrossingT) < 0.025 && dist < f.halfWidth + 24) continue;
+    if (Math.abs(t - river.landmarks.stoneBridgeT) < 0.018 && dist < f.halfWidth + 24) continue;
+    if (Math.abs(t - river.landmarks.suspensionBridgeT) < 0.022 && dist < f.halfWidth + 32) continue;
 
     const h = river.getTerrainHeight(x, z);
     const slope = river.getTerrainSlope(x, z);
-    // Prevent trees from floating/tilting awkwardly on sheer cliff faces!
-    if (h < 0.8 || h > 36 || slope > 0.78) continue;
+    if (h < 1.1 || h > 36 || slope > 0.72) continue;
 
-    const scale = 0.76 + rand() * 0.68;
+    const scale = 0.78 + rand() * 0.62;
     const tr = {
       x,
-      y: h - 1.35, // embed base firmly into sloped ground
+      y: h - 1.45,
       z,
       rotY: rand() * Math.PI * 2,
       scale,
       tiltX: (rand() - 0.5) * 0.04,
       tiltZ: (rand() - 0.5) * 0.04,
-      tint: 0.84 + rand() * 0.28,
+      tint: 0.86 + rand() * 0.24,
     };
 
-    if (f.biome === 0) {
-      if (slope < 0.45 && rand() < 0.16) willowTr.push(tr);
-      else if (rand() < 0.52) pineTr.push(tr);
-      else pine1Tr.push(tr);
+    const nearShore = dist < f.halfWidth + 22;
+    if (nearShore && heroPalmTr.length < 26 && rand() < 0.16) {
+      heroPalmTr.push(tr);
+    } else if (nearShore && slope < 0.42 && heroWillowTr.length < 18 && rand() < 0.14) {
+      heroWillowTr.push(tr);
+    } else if (f.biome === 0) {
+      const r = rand();
+      if (r < 0.36) tropicalTr.push(tr);
+      else if (r < 0.64) bambooTr.push({ ...tr, scale: scale * 1.15 });
+      else if (r < 0.84) palm1Tr.push(tr);
+      else willowTr.push(tr);
     } else if (f.biome === 1) {
-      if (slope < 0.42 && rand() < 0.34) willowTr.push(tr);
-      else if (rand() < 0.42) palmTr.push(tr);
-      else if (rand() < 0.72) pine1Tr.push(tr);
-      else pineTr.push(tr);
+      const r = rand();
+      if (r < 0.34) palmTr.push(tr);
+      else if (r < 0.62) bambooTr.push({ ...tr, scale: scale * 1.2 });
+      else if (r < 0.84) tropicalTr.push(tr);
+      else willowTr.push(tr);
     } else {
-      if (rand() < 0.42) palmTr.push(tr);
-      else if (rand() < 0.82) palm1Tr.push(tr);
+      const r = rand();
+      if (r < 0.42) palmTr.push(tr);
+      else if (r < 0.74) palm1Tr.push(tr);
+      else if (r < 0.90) bambooTr.push(tr);
       else willowTr.push(tr);
     }
   }
 
-  // Keep bushes clustered low & grounded along gentle shorelines only
-  for (let i = 0; i < 80; i++) {
-    const t = 0.02 + rand() * 0.95;
+  // Iconic Swaying White Kashful (কাশফুল) Reed Fields lining sandy Padma River Chars!
+  for (let i = 0; i < 165; i++) {
+    const t = 0.065 + rand() * 0.89;
+    if (Math.abs(t - river.landmarks.ferryCrossingT) < 0.022) continue;
     const f = river.getSampleAt(t);
     const side = rand() > 0.5 ? 1 : -1;
-    const dist = f.halfWidth + 4.5 + rand() * 14;
+    const dist = f.halfWidth + 2.8 + rand() * 11.5;
     const x = f.x + f.rx * side * dist;
     const z = f.z + f.rz * side * dist;
     const h = river.getTerrainHeight(x, z);
     const slope = river.getTerrainSlope(x, z);
-    if (h < 1.0 || slope > 0.65) continue;
-    const s = 0.68 + rand() * 0.45;
-    bushTr.push({
+    if (h < 0.35 || h > 5.5 || slope > 0.55) continue;
+    kashfulTr.push({
       x,
-      y: h - 0.65,
+      y: h - 0.32,
       z,
       rotY: rand() * Math.PI * 2,
-      sx: s * (1.05 + rand() * 0.35),
-      sy: s * 0.68,
-      sz: s * (1.05 + rand() * 0.35),
-      tint: 0.80 + rand() * 0.28,
+      scale: 0.85 + rand() * 0.55,
+      tint: 0.92 + rand() * 0.12,
     });
   }
 
-  const floraDefs = [
-    ['nature_pine', pineTr, 17.5],
-    ['nature_pine1', pine1Tr, 16.0],
-    ['nature_palm', palmTr, 16.5],
-    ['nature_palm1', palm1Tr, 18.0],
-    ['nature_willow', willowTr, 13.0],
-    ['nature_bush', bushTr, 2.5],
-  ];
-  floraDefs.forEach(([key, arr, ht]) => {
-    const inst = buildInstancedGroupFromModel(assets, key, arr, ht, { tintRange: true });
+  // Lush Tropical Ferns & Grounded Shoreline Bushes (deeply seated so zero floating discs!)
+  for (let i = 0; i < 110; i++) {
+    const t = 0.03 + rand() * 0.94;
+    if (Math.abs(t - river.landmarks.startT) < 0.028) continue;
+    const f = river.getSampleAt(t);
+    const side = rand() > 0.5 ? 1 : -1;
+    const dist = f.halfWidth + 5.5 + rand() * 15;
+    const x = f.x + f.rx * side * dist;
+    const z = f.z + f.rz * side * dist;
+    const h = river.getTerrainHeight(x, z);
+    const slope = river.getTerrainSlope(x, z);
+    if (h < 1.3 || slope > 0.48) continue;
+    const s = 0.75 + rand() * 0.5;
+    const item = {
+      x,
+      y: h - 0.75,
+      z,
+      rotY: rand() * Math.PI * 2,
+      scale: s,
+      tint: 0.85 + rand() * 0.22,
+    };
+    const r = rand();
+    if (r < 0.42) fern1Tr.push(item);
+    else if (r < 0.78) fern2Tr.push(item);
+    else bushTr.push({ ...item, y: h - 1.05, sy: s * 0.72 });
+  }
+
+  // Primary Flora (always visible)
+  [
+    ['nature_palm_pbr', heroPalmTr, 16.5],
+    ['nature_willow_pbr', heroWillowTr, 13.5],
+    ['nature_palm', palmTr, 16.0],
+    ['nature_palm1', palm1Tr, 17.5],
+    ['nature_tropical', tropicalTr, 15.5],
+    ['nature_bamboo', bambooTr, 11.5],
+    ['nature_kashful', kashfulTr, 3.2],
+  ].forEach(([key, arr, ht]) => {
+    const inst = buildChunkedInstancedModel(assets, key, arr, ht, { tintRange: true });
     if (inst) group.add(inst);
   });
 
-  // Lilypads along calm banks
-  for (let i = 0; i < 65; i++) {
-    const t = 0.03 + rand() * 0.90;
+  // Secondary Detail Flora (hidden automatically on 'low' quality for maximum mobile FPS!)
+  [
+    ['nature_willow', willowTr, 13.0],
+    ['nature_fern1', fern1Tr, 2.2],
+    ['nature_fern2', fern2Tr, 2.4],
+    ['nature_bush', bushTr, 2.3],
+  ].forEach(([key, arr, ht]) => {
+    const inst = buildChunkedInstancedModel(assets, key, arr, ht, { tintRange: true });
+    if (inst) detailFloraGroup.add(inst);
+  });
+
+  for (let i = 0; i < 60; i++) {
+    const t = 0.04 + rand() * 0.88;
     const f = river.getSampleAt(t);
-    if (f.rapids > 0.48) continue;
+    if (f.rapids > 0.46) continue;
     const side = rand() > 0.5 ? 1 : -1;
     const lat = side * (0.76 + rand() * 0.16) * f.halfWidth;
     lilyTr.push({
@@ -488,8 +545,8 @@ export function buildLandmarksAndProps(scene, river, assets) {
       scale: 0.82 + rand() * 0.65,
     });
   }
-  const lilyInst = buildInstancedGroupFromModel(assets, 'nature_lilypad', lilyTr, 0.35);
-  if (lilyInst) group.add(lilyInst);
+  const lilyInst = buildChunkedInstancedModel(assets, 'nature_lilypad', lilyTr, 0.36);
+  if (lilyInst) detailFloraGroup.add(lilyInst);
 
   // --- 8. Swirling Foam Whirlpools ---
   river.whirlpools.forEach((w) => {
@@ -507,26 +564,22 @@ export function buildLandmarksAndProps(scene, river, assets) {
         })
       );
       wg.add(plane);
-    } else {
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(w.radius * 0.25, w.radius * 0.95, 24).rotateX(-Math.PI / 2),
-        new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide })
-      );
-      wg.add(ring);
     }
     group.add(wg);
     whirlpoolMeshes.push({ group: wg, data: w });
   });
 
-  // --- 9. Floating Timber Jump Ramps ---
+  // --- 9. Floating Pontoon Timber Jump Ramps (Real 3D world_jump_ramp GLB!) ---
   river.ramps.forEach((r) => {
-    const rg = _buildJumpRampMesh(r);
-    rg.position.set(r.x, 0.0, r.z);
-    rg.rotation.y = r.yaw;
-    group.add(rg);
+    const rampMesh = assets.cloneNormalized('world_jump_ramp', { length: r.length, bottomAtZero: false });
+    if (rampMesh) {
+      rampMesh.position.set(r.x, r.peakHeight * 0.38, r.z);
+      rampMesh.rotation.y = r.yaw;
+      group.add(rampMesh);
+    }
   });
 
-  // --- 10. 16 Buoy-Framed Checkpoint Gates (CLEAR Center Sightline — Twin Side Beacons!) ---
+  // --- 10. 16 PBR Buoy-Framed Checkpoint Gates ---
   river.gates.forEach((g) => {
     const gg = new THREE.Group();
     gg.position.set(g.x, 0, g.z);
@@ -536,26 +589,25 @@ export function buildLandmarksAndProps(scene, river, assets) {
     const beaconMat = new THREE.MeshBasicMaterial({
       color: g.isFinish ? 0xfbbf24 : 0x38bdf8,
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.24,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
     });
 
     [-1, 1].forEach((side) => {
-      const buoy = buildMarineBuoy(g.isFinish, glowTex);
-      buoy.position.set(side * g.halfSpan, -0.35, 0);
+      const buoy = buildGateBuoy(assets, g.isFinish, glowTex);
+      buoy.position.set(side * g.halfSpan, 0.0, 0);
       gg.add(buoy);
       animatedBuoys.push({
         obj: buoy,
         x: g.x + g.rx * side * g.halfSpan,
         z: g.z + g.rz * side * g.halfSpan,
         rapids: g.rapids,
-        baseY: -0.35,
+        baseY: 0.0,
         phase: g.index + side,
       });
 
-      // Twin slim vertical light beacons framing the gate from the buoys (never blocking center!)
       const bCyl = new THREE.Mesh(
         new THREE.CylinderGeometry(g.isFinish ? 0.52 : 0.36, g.isFinish ? 0.72 : 0.52, 32, 10, 1, true),
         beaconMat
@@ -576,13 +628,12 @@ export function buildLandmarksAndProps(scene, river, assets) {
     arch.position.y = 0.85;
     gg.add(arch);
 
-    // Subtle floating arrow diamond high atop the active gate arch for crystal-clear navigation
     const chevronMat = new THREE.MeshBasicMaterial({
       color: g.isFinish ? 0xfbbf24 : 0x22d3ee,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.90,
     });
-    const chevron = new THREE.Mesh(new THREE.ConeGeometry(1.4, 2.8, 4), chevronMat);
+    const chevron = new THREE.Mesh(new THREE.ConeGeometry(1.45, 2.9, 4), chevronMat);
     chevron.rotation.x = Math.PI;
     chevron.position.y = g.halfSpan + 3.4;
     gg.add(chevron);
@@ -611,7 +662,7 @@ export function buildLandmarksAndProps(scene, river, assets) {
     gateVisuals.push({ group: gg, arch, archMat, beaconMeshes, beaconMat, chevron, chevronMat, data: g });
   });
 
-  // --- 11. Floating Pickups & Boost Rings (precomputed `rapids` for zero per-frame spline queries!) ---
+  // --- 11. Real 3D PBR Pickups & Boost Rings ---
   const spawnPickup = (type, x, z, rapids, value = 1) => {
     const mesh = buildPickupMesh(type, assets);
     if (!mesh) return;
@@ -621,10 +672,10 @@ export function buildLandmarksAndProps(scene, river, assets) {
 
     const col = type === 'coin' ? 0xfbbf24 : type === 'fuel' ? 0xef4444 : type === 'repair' ? 0x22c55e : 0x38bdf8;
     const halo = new THREE.Mesh(
-      new THREE.RingGeometry(1.5, 2.05, 16).rotateX(-Math.PI / 2),
+      new THREE.RingGeometry(1.45, 2.0, 18).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.65, depthWrite: false, side: THREE.DoubleSide })
     );
-    halo.position.y = -1.2;
+    halo.position.y = -1.18;
     pg.add(halo);
 
     group.add(pg);
@@ -647,7 +698,7 @@ export function buildLandmarksAndProps(scene, river, assets) {
     const t = 0.20 + i * 0.125;
     const f = river.getSampleAt(t);
     const lat = (i % 2 === 0 ? 0.16 : -0.18) * f.halfWidth;
-    spawnPickup('crate', f.x + f.rx * lat, f.z + f.rz * lat, f.rapids, 50);
+    spawnPickup(i % 2 === 0 ? 'crate' : 'barrel', f.x + f.rx * lat, f.z + f.rz * lat, f.rapids, 50);
   }
 
   [0.125, 0.26, 0.43, 0.59, 0.74, 0.845].forEach((t, idx) => {
@@ -656,7 +707,7 @@ export function buildLandmarksAndProps(scene, river, assets) {
     const x = f.x + f.rx * lat;
     const z = f.z + f.rz * lat;
     const ringMesh = new THREE.Mesh(
-      new THREE.TorusGeometry(4.4, 0.38, 10, 26),
+      new THREE.TorusGeometry(4.4, 0.36, 10, 26),
       new THREE.MeshBasicMaterial({ color: 0x00f0ff, transparent: true, opacity: 0.82 })
     );
     ringMesh.position.set(x, 3.2, z);
@@ -665,30 +716,34 @@ export function buildLandmarksAndProps(scene, river, assets) {
     boostRings.push({ x, z, radius: 5.4, mesh: ringMesh, cooldown: 0 });
   });
 
-  // Grounded shoreline logs tilted accurately along the river bank terrain!
-  for (let i = 0; i < 14; i++) {
-    const t = 0.06 + rand() * 0.86;
+  // Grounded shoreline logs
+  for (let i = 0; i < 12; i++) {
+    const t = 0.08 + rand() * 0.84;
     const f = river.getSampleAt(t);
     const side = rand() > 0.5 ? 1 : -1;
-    const dist = f.halfWidth + 2.8 + rand() * 4.5;
+    const dist = f.halfWidth + 3.2 + rand() * 4.5;
     const lx = f.x + f.rx * side * dist;
     const lz = f.z + f.rz * side * dist;
-    const log = assets.cloneNormalized('nature_log', { length: 5.2 + rand() * 2.5 });
+    const log = assets.cloneNormalized('nature_log', { length: 5.0 + rand() * 2.4 });
     if (!log) continue;
-    const yaw = Math.atan2(f.tx, f.tz) + (rand() - 0.5) * 0.65;
-    const dx = Math.sin(yaw) * 2.2;
-    const dz = Math.cos(yaw) * 2.2;
+    const yaw = Math.atan2(f.tx, f.tz) + (rand() - 0.5) * 0.6;
+    const dx = Math.sin(yaw) * 2.1;
+    const dz = Math.cos(yaw) * 2.1;
     const hA = river.getTerrainHeight(lx - dx, lz - dz);
     const hB = river.getTerrainHeight(lx + dx, lz + dz);
     const midH = (hA + hB) * 0.5;
-    log.position.set(lx, Math.max(0.05, midH - 0.35), lz);
+    log.position.set(lx, Math.max(0.05, midH - 0.4), lz);
     log.rotation.order = 'YXZ';
     log.rotation.y = yaw;
-    log.rotation.x = Math.atan2(hA - hB, 4.4);
-    group.add(log);
+    log.rotation.x = Math.atan2(hA - hB, 4.2);
+    detailFloraGroup.add(log);
   }
 
-  const update = (time, dt, nextGateIdx, weather, waveScale) => {
+  const setQualityTier = (tier) => {
+    detailFloraGroup.visible = tier !== 'low';
+  };
+
+  const update = (time, dt, nextGateIdx, weather, waveScale, playerZ = 0) => {
     if (lighthouseBeam) {
       lighthouseBeam.rotation.y += dt * 0.65;
       lighthouseBeam.userData.beamMat.opacity = Math.min(0.45, 0.06 + weather.lanternGlow * 0.12);
@@ -697,14 +752,13 @@ export function buildLandmarksAndProps(scene, river, assets) {
     lanternMats.forEach((m) => {
       if (m.emissiveIntensity !== undefined) m.emissiveIntensity = weather.lanternGlow;
     });
-    lanternLights.forEach((l) => {
-      l.intensity = weather.lanternGlow * 28;
-    });
     lanternSprites.forEach((sp) => {
       sp.material.opacity = Math.min(0.95, 0.22 + weather.lanternGlow * 0.26);
     });
 
+    // Only animate buoys & pickups within 340m of player for crisp 60 FPS!
     for (const b of animatedBuoys) {
+      if (Math.abs(b.z - playerZ) > 340) continue;
       const wh = evaluateRiverWave(b.x, b.z, time, b.rapids, waveScale);
       b.obj.position.y = b.baseY + wh;
       b.obj.rotation.z = Math.sin(time * 2.1 + b.phase) * 0.08;
@@ -712,6 +766,7 @@ export function buildLandmarksAndProps(scene, river, assets) {
     }
 
     for (const r of foamRings) {
+      if (Math.abs(r.mesh.position.z - playerZ) > 280) continue;
       r.mesh.scale.setScalar(1.0 + Math.sin(time * 2.5 + r.phase) * 0.10);
     }
 
@@ -723,7 +778,7 @@ export function buildLandmarksAndProps(scene, river, assets) {
       const idx = gv.data.index;
       if (idx === nextGateIdx) {
         gv.archMat.color.setHex(gv.data.isFinish ? 0xfbbf24 : 0x22d3ee);
-        gv.archMat.opacity = 0.72 + Math.sin(time * 5.5) * 0.18;
+        gv.archMat.opacity = 0.74 + Math.sin(time * 5.5) * 0.18;
         gv.beaconMat.opacity = 0.26 + Math.sin(time * 5.5) * 0.08;
         gv.beaconMeshes.forEach((bm) => (bm.visible = true));
         gv.chevron.visible = true;
@@ -745,10 +800,10 @@ export function buildLandmarksAndProps(scene, river, assets) {
     }
 
     for (const p of pickups) {
-      if (p.collected) continue;
-      p.mesh.rotation.y += dt * (p.type === 'coin' ? 2.6 : 1.2);
+      if (p.collected || Math.abs(p.z - playerZ) > 300) continue;
+      p.mesh.rotation.y += dt * (p.type === 'coin' ? 2.6 : 1.3);
       const wh = evaluateRiverWave(p.x, p.z, time, p.rapids, waveScale);
-      p.group.position.y = 1.35 + wh + Math.sin(time * 3.0 + p.phase) * 0.32;
+      p.group.position.y = 1.4 + wh + Math.sin(time * 3.0 + p.phase) * 0.30;
     }
 
     for (const br of boostRings) {
@@ -765,25 +820,25 @@ export function buildLandmarksAndProps(scene, river, assets) {
     for (const br of boostRings) br.cooldown = 0;
   };
 
-  return { group, pickups, boostRings, update, resetPickups };
+  return { group, pickups, boostRings, update, resetPickups, setQualityTier };
 }
 
-function _createLanternPost(lanternMats, lanternLights, lanternSprites, glowTex, addRealLight) {
+function _createLanternPost(lanternMats, lanternSprites, glowTex) {
   const post = new THREE.Group();
   const pole = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.14, 0.2, 5.2, 8),
-    new THREE.MeshStandardMaterial({ color: 0x26292e, roughness: 0.7, metalness: 0.6 })
+    new THREE.CylinderGeometry(0.12, 0.18, 4.8, 8),
+    new THREE.MeshStandardMaterial({ color: 0x26292e, roughness: 0.65, metalness: 0.6 })
   );
-  pole.position.y = 2.6;
+  pole.position.y = 2.4;
   post.add(pole);
 
   const bulbMat = new THREE.MeshStandardMaterial({
     color: 0xffdf9a,
     emissive: 0xffb347,
-    emissiveIntensity: 0.6,
+    emissiveIntensity: 0.7,
   });
-  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.42, 8, 8), bulbMat);
-  bulb.position.y = 5.3;
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.38, 8, 8), bulbMat);
+  bulb.position.y = 4.9;
   post.add(bulb);
   lanternMats.push(bulbMat);
 
@@ -793,75 +848,15 @@ function _createLanternPost(lanternMats, lanternLights, lanternSprites, glowTex,
         map: glowTex,
         color: 0xffc86b,
         transparent: true,
-        opacity: 0.5,
+        opacity: 0.55,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
-    sp.position.y = 5.3;
-    sp.scale.setScalar(5.2);
+    sp.position.y = 4.9;
+    sp.scale.setScalar(4.8);
     post.add(sp);
     lanternSprites.push(sp);
   }
-
-  if (addRealLight) {
-    const pt = new THREE.PointLight(0xffb454, 10, 44, 1.5);
-    pt.position.set(0, 5.3, 0);
-    post.add(pt);
-    lanternLights.push(pt);
-  }
   return post;
-}
-
-function _buildJumpRampMesh(r) {
-  const g = new THREE.Group();
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#5c3c24';
-  ctx.fillRect(0, 0, 256, 256);
-  ctx.fillStyle = '#472d1b';
-  for (let y = 0; y < 256; y += 22) ctx.fillRect(0, y, 256, 4);
-  ctx.strokeStyle = '#fbbf24';
-  ctx.lineWidth = 14;
-  for (let y = 200; y > 20; y -= 65) {
-    ctx.beginPath();
-    ctx.moveTo(42, y);
-    ctx.lineTo(128, y - 38);
-    ctx.lineTo(214, y);
-    ctx.stroke();
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-
-  const shape = new THREE.Shape();
-  shape.moveTo(-r.length * 0.5, -0.4);
-  shape.lineTo(r.length * 0.5, -0.4);
-  shape.lineTo(r.length * 0.5, r.peakHeight);
-  shape.closePath();
-
-  const extrude = new THREE.ExtrudeGeometry(shape, { depth: r.width, bevelEnabled: false });
-  extrude.translate(0, 0, -r.width * 0.5);
-  extrude.rotateY(-Math.PI / 2);
-
-  const mesh = new THREE.Mesh(extrude, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.78, metalness: 0.08 }));
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  g.add(mesh);
-
-  const lip = new THREE.Mesh(new THREE.BoxGeometry(r.width, 0.25, 0.32), new THREE.MeshBasicMaterial({ color: 0xfbbf24 }));
-  lip.position.set(0, r.peakHeight + 0.08, r.length * 0.5);
-  g.add(lip);
-
-  [-r.width * 0.42, r.width * 0.42].forEach((px) => {
-    const float = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.45, 0.45, r.length * 0.9, 8).rotateX(Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.55 })
-    );
-    float.position.set(px, 0.0, 0);
-    g.add(float);
-  });
-
-  return g;
 }

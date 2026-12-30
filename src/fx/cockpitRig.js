@@ -1,401 +1,498 @@
 import * as THREE from 'three';
+import { BOAT_CATALOG } from '../core/config.js';
 
-const STYLE_PALETTES = {
-  racing: {
-    dash: 0x161c24,
-    trim: 0xef4444,
-    wheel: 0x11151b,
-    metal: 0x94a3b8,
-    accentHex: '#ef4444',
-    yoke: true,
-    wooden: false,
-  },
-  classic: {
-    dash: 0x5c2e16,
-    trim: 0xd9a05b,
-    wheel: 0x733c1b,
-    metal: 0xe6be7a,
-    accentHex: '#f59e0b',
-    yoke: false,
-    wooden: true,
-  },
-  patrol: {
-    dash: 0x18222e,
-    trim: 0x38bdf8,
-    wheel: 0x0f172a,
-    metal: 0x64748b,
-    accentHex: '#38bdf8',
-    yoke: false,
-    wooden: false,
-  },
-  wooden: {
-    dash: 0x6b4a2b,
-    trim: 0xc29258,
-    wheel: 0x59391e,
-    metal: 0xd4a45c,
-    accentHex: '#10b981',
-    yoke: false,
-    wooden: true,
-  },
-  sport: {
-    dash: 0x1e293b,
-    trim: 0x60a5fa,
-    wheel: 0x0f172a,
-    metal: 0x94a3b8,
-    accentHex: '#60a5fa',
-    yoke: false,
-    wooden: false,
-  },
+const GAUGE_THEMES = {
+  racing: { bg: '#06111c', ring: '#ef4444', accent: '#38bdf8', text: '#f8fafc', mode: 'digital' },
+  aquajet: { bg: '#051520', ring: '#06b6d4', accent: '#fbbf24', text: '#f8fafc', mode: 'digital' },
+  sport: { bg: '#071426', ring: '#3b82f6', accent: '#22d3ee', text: '#f8fafc', mode: 'digital' },
+  patrol: { bg: '#071722', ring: '#38bdf8', accent: '#22c55e', text: '#e2f1ff', mode: 'tactical' },
+  classic: { bg: '#1c120b', ring: '#f59e0b', accent: '#fde68a', text: '#fef3c7', mode: 'analog' },
+  wooden: { bg: '#1e140a', ring: '#10b981', accent: '#fbbf24', text: '#fef3c7', mode: 'compass' },
 };
 
 /**
- * Dedicated 3D Driver View (Cockpit / Helm) rig attached directly to the camera.
- * Features per-boat console styling, animated steering wheel/yoke, throttle lever,
- * live diegetic marine instrument cluster canvas, windshield A-pillars,
- * raindrop/spray overlay, and a working windshield wiper in storm mode!
+ * True World-Space Boat-Mounted 3D Cockpit & Foredeck System + Smooth Spring-Damper Driver Head Camera.
+ * - Mounts each boat's bespoke sculpted 3D cockpit + bow GLB (`helm_<id>.glb`) directly on `boatRoot`
+ *   so the hull, sponsons, mahogany foredeck, or Sampan Galui prow & bamboo Chhoi roll/pitch naturally around you!
+ * - Zero dynamic scene PointLights -> zero shader recompilation hangs when pressing F!
+ * - Zero Math.random() camera jitter -> pure critically-damped spring head physics + turn apex look-ahead!
  */
 export class CockpitRig {
-  constructor(camera) {
+  constructor(boatRoot, camera) {
+    this.boatRoot = boatRoot;
     this.camera = camera;
+
+    // World-space container attached to player boat
     this.root = new THREE.Group();
-    this.root.name = 'DriverCockpitRig';
+    this.root.name = 'BoatCockpitWorldRig';
     this.root.visible = false;
-    // Render after world, slightly offset forward so it frames bottom helm crisply
-    this.root.position.set(0, -0.35, -0.92);
-    this.camera.add(this.root);
+    this.boatRoot.add(this.root);
 
-    this.currentStyle = 'racing';
-    this.wheelAngle = 0;
-    this.throttlePos = 0;
-    this.screenSplash = 0;
-    this.dashTimer = 0;
-    this.rainTick = 0;
+    // Lightweight lens water-droplet overlay on camera (only visible & updated when wet!)
+    this.glassCanvas = document.createElement('canvas');
+    this.glassCanvas.width = 384;
+    this.glassCanvas.height = 192;
+    this.glassCtx = this.glassCanvas.getContext('2d');
+    this.glassTex = new THREE.CanvasTexture(this.glassCanvas);
+    const glassMat = new THREE.MeshBasicMaterial({
+      map: this.glassTex,
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false,
+      depthTest: false,
+    });
+    this.glassMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.85), glassMat);
+    this.glassMesh.position.set(0, 0, -0.52);
+    this.glassMesh.renderOrder = 20;
+    this.glassMesh.visible = false;
+    this.camera.add(this.glassMesh);
 
-    // Materials (mutated cleanly on boat switch!)
-    this.dashMat = new THREE.MeshStandardMaterial({ color: 0x161c24, roughness: 0.45, metalness: 0.25 });
-    this.trimMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.35, metalness: 0.45 });
-    this.wheelMat = new THREE.MeshStandardMaterial({ color: 0x11151b, roughness: 0.6, metalness: 0.15 });
-    this.metalMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.28, metalness: 0.85 });
-
-    // Local warm cockpit light so wooden/metal helm never goes pitch black at night
-    this.dashLight = new THREE.PointLight(0xffe6bf, 1.4, 2.2);
-    this.dashLight.position.set(0, 0.32, 0.35);
-    this.root.add(this.dashLight);
-
-    // --- 1. Sculpted Console / Cowl ---
-    const cowl = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.24, 0.36), this.dashMat);
-    cowl.position.set(0, -0.15, 0);
-    this.root.add(cowl);
-
-    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.055, 0.28), this.dashMat);
-    brow.position.set(0, 0.145, 0.05);
-    brow.rotation.x = 0.06;
-    this.root.add(brow);
-
-    const dashPod = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.20, 0.18), this.dashMat);
-    dashPod.position.set(0, 0.03, 0.08);
-    this.root.add(dashPod);
-
-    const trimStrip = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.016, 0.02), this.trimMat);
-    trimStrip.position.set(0, -0.035, 0.182);
-    this.root.add(trimStrip);
-
-    // --- 2. Live Diegetic Marine Instrument Screen (elevated cleanly above wheel!) ---
+    // Shared live diegetic gauge canvas texture bound to all `ScreenNode` meshes
     this.dashCanvas = document.createElement('canvas');
     this.dashCanvas.width = 512;
     this.dashCanvas.height = 176;
     this.dashCtx = this.dashCanvas.getContext('2d');
     this.dashTex = new THREE.CanvasTexture(this.dashCanvas);
     this.dashTex.colorSpace = THREE.SRGBColorSpace;
-    const screen = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.50, 0.168),
-      new THREE.MeshBasicMaterial({ map: this.dashTex })
-    );
-    screen.position.set(0, 0.035, 0.175);
-    screen.rotation.x = -0.08;
-    this.root.add(screen);
+    this.dashTex.flipY = false;
+    this.screenMat = new THREE.MeshBasicMaterial({ map: this.dashTex });
 
-    // --- 3. Steering Column & Dual Wheels (positioned below gauges so digits never get occluded!) ---
-    const colHub = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.058, 0.19, 14).rotateX(Math.PI * 0.42), this.metalMat);
-    colHub.position.set(0, -0.175, 0.20);
-    this.root.add(colHub);
+    this.rigs = new Map();
+    this.activeBoatId = null;
 
-    this.wheelPivot = new THREE.Group();
-    this.wheelPivot.position.set(0, -0.165, 0.29);
-    this.wheelPivot.rotation.x = -0.22;
-    this.root.add(this.wheelPivot);
+    // Smooth articulated control states
+    this.steerAngle = 0;
+    this.throttleAngle = 0;
+    this.lanternRoll = 0;
+    this.lanternPitch = 0;
+    this.screenSplash = 0;
+    this.dashTimer = 0;
+    this.rainTick = 0;
+    this.glassWasWet = false;
 
-    // Classic spoked marine wheel
-    this.spokedWheel = new THREE.Group();
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.148, 0.018, 10, 28), this.wheelMat);
-    const hubCap = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.042, 0.036, 14).rotateX(Math.PI / 2), this.metalMat);
-    this.spokedWheel.add(rim, hubCap);
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2;
-      const spoke = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.278, 6), this.metalMat);
-      spoke.rotation.z = a;
-      this.spokedWheel.add(spoke);
-      const peg = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.01, 0.048, 6), this.wheelMat);
-      peg.position.set(Math.sin(a) * 0.17, Math.cos(a) * 0.17, 0);
-      peg.rotation.z = -a;
-      this.spokedWheel.add(peg);
-    }
-    this.topMarker = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.04, 0.038), this.trimMat);
-    this.topMarker.position.set(0, 0.148, 0.004);
-    this.spokedWheel.add(this.topMarker);
-    this.wheelPivot.add(this.spokedWheel);
+    // Smooth spring-damper driver head state (zero random frame noise!)
+    this.headHeave = 0;
+    this.headHeaveVel = 0;
+    this.headRoll = 0;
+    this.headPitch = 0;
+    this.headLateral = 0;
+    this.headLookYaw = 0;
+    this.freeLookYaw = 0;
+    this.freeLookPitch = 0;
+    this.prevBoatVy = 0;
 
-    // Racing F1-style yoke for Hydro-X1
-    this.yokeWheel = new THREE.Group();
-    const yBar = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.064, 0.022), this.wheelMat);
-    const yGripL = new THREE.Mesh(new THREE.CapsuleGeometry(0.02, 0.125, 4, 8), this.wheelMat);
-    yGripL.position.set(-0.155, -0.01, 0);
-    const yGripR = yGripL.clone();
-    yGripR.position.set(0.155, -0.01, 0);
-    const yStrip = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.014, 0.026), this.trimMat);
-    yStrip.position.set(0, 0.033, 0);
-    this.yokeWheel.add(yBar, yGripL, yGripR, yStrip);
-    this.wheelPivot.add(this.yokeWheel);
+    this.rainDrops = Array.from({ length: 34 }, () => ({
+      x: Math.random() * 384,
+      y: Math.random() * 192,
+      r: 1.4 + Math.random() * 3.0,
+      spd: 120 + Math.random() * 165,
+    }));
 
-    // --- 4. Animated Right-Hand Throttle Lever ---
-    const thBase = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.08, 0.20), this.metalMat);
-    thBase.position.set(0.46, -0.10, 0.11);
-    this.root.add(thBase);
+    this._localEye = new THREE.Vector3();
+    this._localLook = new THREE.Vector3();
+    this._worldEye = new THREE.Vector3();
+    this._worldLook = new THREE.Vector3();
+  }
 
-    this.throttlePivot = new THREE.Group();
-    this.throttlePivot.position.set(0.46, -0.09, 0.11);
-    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.013, 0.19, 8), this.metalMat);
-    arm.position.set(0, 0.095, 0);
-    const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.095, 10).rotateZ(Math.PI / 2), this.trimMat);
-    knob.position.set(0, 0.19, 0);
-    this.throttlePivot.add(arm, knob);
-    this.root.add(this.throttlePivot);
+  /**
+   * Pre-builds all 6 bespoke 3D cockpit GLB hierarchies once at boot so switching
+   * boats or toggling Driver View (F) has 0ms latency and 0 allocations.
+   */
+  initFromAssets(assets) {
+    for (const def of BOAT_CATALOG) {
+      const model = assets.getRawClone(`cockpit_${def.id}`);
+      if (!model) continue;
 
-    // --- 5. Complete Windshield Frame (A-Pillars + Top Header Bar + Lower Rail!) ---
-    const pillarGeo = new THREE.BoxGeometry(0.03, 0.64, 0.034);
-    const pLeft = new THREE.Mesh(pillarGeo, this.metalMat);
-    pLeft.position.set(-0.74, 0.28, -0.07);
-    pLeft.rotation.z = -0.18;
-    pLeft.rotation.x = 0.20;
-    const pRight = new THREE.Mesh(pillarGeo, this.metalMat);
-    pRight.position.set(0.74, 0.28, -0.07);
-    pRight.rotation.z = 0.18;
-    pRight.rotation.x = 0.20;
-    // Top crossbar joining pillars seamlessly (no floating tips!)
-    const topRail = new THREE.Mesh(new THREE.BoxGeometry(1.40, 0.028, 0.038), this.metalMat);
-    topRail.position.set(0, 0.59, -0.01);
-    // Subtle lower bezel rail
-    const botRail = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.022, 0.036), this.metalMat);
-    botRail.position.set(0, -0.025, -0.14);
-    this.windshieldPillars = new THREE.Group();
-    this.windshieldPillars.add(pLeft, pRight, topRail, botRail);
-    this.root.add(this.windshieldPillars);
+      let steerNode = null;
+      let throttleNode = null;
+      let lanternNode = null;
 
-    // Thin rain/spray glass plane
-    this.glassCanvas = document.createElement('canvas');
-    this.glassCanvas.width = 512;
-    this.glassCanvas.height = 256;
-    this.glassCtx = this.glassCanvas.getContext('2d');
-    this.glassTex = new THREE.CanvasTexture(this.glassCanvas);
-    const glassMat = new THREE.MeshBasicMaterial({
-      map: this.glassTex,
-      transparent: true,
-      opacity: 0.72,
-      depthWrite: false,
-      depthTest: false,
-    });
-    this.glassMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.52, 0.78), glassMat);
-    this.glassMesh.position.set(0, 0.32, 0.06);
-    this.glassMesh.renderOrder = 10;
-    this.root.add(this.glassMesh);
+      model.traverse((obj) => {
+        if (obj.name === 'SteeringNode') steerNode = obj;
+        else if (obj.name === 'ThrottleNode') throttleNode = obj;
+        else if (obj.name === 'LanternNode') lanternNode = obj;
+        else if (obj.name === 'ScreenNode') {
+          if (obj.isMesh) obj.material = this.screenMat;
+          obj.traverse((c) => {
+            if (c.isMesh) c.material = this.screenMat;
+          });
+        }
+        if (obj.isMesh) {
+          obj.castShadow = false;
+          obj.receiveShadow = false;
+        }
+      });
 
-    this.wiperPivot = new THREE.Group();
-    this.wiperPivot.position.set(0, -0.01, -0.06);
-    const wiperBlade = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.36, 0.012), new THREE.MeshBasicMaterial({ color: 0x0b0f14 }));
-    wiperBlade.position.y = 0.18;
-    this.wiperPivot.add(wiperBlade);
-    this.root.add(this.wiperPivot);
+      const baseSteerQuat = steerNode ? steerNode.quaternion.clone() : new THREE.Quaternion();
+      const baseThrQuat = throttleNode ? throttleNode.quaternion.clone() : new THREE.Quaternion();
+      model.visible = false;
+      this.root.add(model);
 
-    // --- 6. Patrol Siren Status Lamp on Dash ---
-    this.sirenLed = new THREE.Mesh(
-      new THREE.SphereGeometry(0.016, 8, 8),
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
-    );
-    this.sirenLed.position.set(-0.42, -0.01, 0.18);
-    this.root.add(this.sirenLed);
-
-    this.rainDrops = [];
-    for (let i = 0; i < 42; i++) {
-      this.rainDrops.push({
-        x: Math.random() * 512,
-        y: Math.random() * 256,
-        r: 1.5 + Math.random() * 3.8,
-        spd: 140 + Math.random() * 190,
+      this.rigs.set(def.id, {
+        def,
+        model,
+        steerNode,
+        throttleNode,
+        lanternNode,
+        baseSteerQuat,
+        baseThrQuat,
       });
     }
-
-    this.setStyle('racing', false);
   }
 
-  setStyle(styleName = 'racing', hasSiren = false) {
-    this.currentStyle = styleName;
-    const pal = STYLE_PALETTES[styleName] || STYLE_PALETTES.racing;
-    this.dashMat.color.setHex(pal.dash);
-    this.trimMat.color.setHex(pal.trim);
-    this.wheelMat.color.setHex(pal.wheel);
-    this.metalMat.color.setHex(pal.metal);
-    this.spokedWheel.visible = !pal.yoke;
-    this.yokeWheel.visible = pal.yoke;
-    this.windshieldPillars.visible = styleName !== 'wooden';
-    this.wiperPivot.visible = styleName !== 'wooden';
-    this.sirenLed.visible = hasSiren;
+  setBoat(boatId) {
+    this.activeBoatId = boatId;
+    for (const [id, rig] of this.rigs.entries()) {
+      rig.model.visible = id === boatId;
+    }
+    this.steerAngle = 0;
+    this.throttleAngle = 0;
+    this.dashTimer = 1.0; // force immediate gauge redraw
   }
 
-  triggerSpray(amount = 0.8) {
+  setAllVisibleForPrecompile(flag) {
+    this.root.visible = flag;
+    for (const [id, rig] of this.rigs.entries()) {
+      rig.model.visible = flag || id === this.activeBoatId;
+    }
+  }
+
+  triggerSpray(amount = 0.75) {
     this.screenSplash = Math.min(1.0, this.screenSplash + amount);
   }
 
-  update(dt, active, physics, gameState, weather, distNext, worldTime, lightsOn) {
+  resetHead() {
+    this.headHeave = 0;
+    this.headHeaveVel = 0;
+    this.headRoll = 0;
+    this.headPitch = 0;
+    this.headLateral = 0;
+    this.headLookYaw = 0;
+    this.freeLookYaw = 0;
+    this.freeLookPitch = 0;
+    this.prevBoatVy = 0;
+  }
+
+  update(dt, active, physics, gameState, weather, nextGate, worldTime, settings) {
     this.root.visible = active;
-    if (!active || !physics.boat) return;
-
-    const dc = physics.boat.driverCam || { dashZ: -0.92, dashY: -0.34 };
-    const vib = (Math.hypot(physics.vx, physics.vz) / 55) * 0.004 + (physics.inRapids ? 0.005 : 0);
-    this.root.position.set(
-      (Math.random() - 0.5) * vib,
-      dc.dashY + (Math.random() - 0.5) * vib,
-      dc.dashZ
-    );
-
-    const targetWheel = physics.steerState * 1.18;
-    this.wheelAngle = THREE.MathUtils.lerp(this.wheelAngle, targetWheel, Math.min(1, dt * 11));
-    this.wheelPivot.rotation.z = this.wheelAngle;
-
-    const targetThr = -physics.throttleState * 0.52 - (physics.boosting ? 0.2 : 0);
-    this.throttlePos = THREE.MathUtils.lerp(this.throttlePos, targetThr, Math.min(1, dt * 9));
-    this.throttlePivot.rotation.x = this.throttlePos;
-
-    this.dashLight.intensity = weather.lanternGlow > 1.0 ? 2.1 : 1.15;
-
-    if (this.sirenLed.visible) {
-      this.sirenLed.material.color.setHex(lightsOn && Math.sin(worldTime * 16) > 0 ? 0xff2b2b : lightsOn ? 0x38bdf8 : 0x334155);
+    if (!active || !physics.boat) {
+      if (this.glassMesh.visible) this.glassMesh.visible = false;
+      return;
     }
 
-    // Wiper sweeps smoothly in storm rain, and parks completely flat/hidden when dry!
+    const rig = this.rigs.get(physics.boat.id);
+    const dc = physics.boat.driverCam || {};
+
+    // 1. Smoothly animate bespoke 3D Steering Wheel / Hydro-Yoke / Handlebars / Sampan Tiller!
+    if (rig && rig.steerNode) {
+      const targetSteer = physics.steerState * (dc.steerRatio ?? 1.15);
+      this.steerAngle = THREE.MathUtils.lerp(this.steerAngle, targetSteer, Math.min(1, dt * 14));
+      rig.steerNode.quaternion.copy(rig.baseSteerQuat);
+      if (dc.steerAxis === 'y') {
+        rig.steerNode.rotateY(this.steerAngle);
+      } else {
+        rig.steerNode.rotateZ(this.steerAngle);
+      }
+    }
+
+    // 2. Smoothly animate 3D Throttle Lever / Trigger
+    if (rig && rig.throttleNode) {
+      const targetThr = physics.throttleState * 0.46 + (physics.boosting ? 0.22 : 0);
+      this.throttleAngle = THREE.MathUtils.lerp(this.throttleAngle, targetThr, Math.min(1, dt * 10));
+      rig.throttleNode.quaternion.copy(rig.baseThrQuat);
+      rig.throttleNode.rotateX(this.throttleAngle);
+    }
+
+    // 3. Physical Pendulum Swing for Padma Sampan's Brass Hurricane Lantern
+    if (rig && rig.lanternNode) {
+      const targetLRoll = THREE.MathUtils.clamp(-physics.roll * 0.85 + physics.angVel * 0.14, -0.45, 0.45) + Math.sin(worldTime * 2.4) * 0.03;
+      const targetLPitch = THREE.MathUtils.clamp(-physics.pitch * 0.75 - physics.throttleState * 0.08, -0.35, 0.35);
+      this.lanternRoll = THREE.MathUtils.lerp(this.lanternRoll, targetLRoll, Math.min(1, dt * 6.5));
+      this.lanternPitch = THREE.MathUtils.lerp(this.lanternPitch, targetLPitch, Math.min(1, dt * 6.5));
+      rig.lanternNode.rotation.set(this.lanternPitch, 0, this.lanternRoll);
+    }
+
+    // 4. Lens Rain / Splash Droplets (ONLY updates GPU texture when actually wet!)
     const raining = weather.rainIntensity > 0.1;
-    if (this.currentStyle !== 'wooden') {
-      this.wiperPivot.visible = raining;
-      if (raining) this.wiperPivot.rotation.z = Math.sin(worldTime * 3.8) * 1.05;
-    }
-
-    // Update windshield glass droplets (rain / jump splash spray)
     this.screenSplash = Math.max(0, this.screenSplash - dt * 0.65);
-    this.rainTick += dt;
-    if (this.rainTick >= 0.045) {
-      this.rainTick = 0;
-      const gCtx = this.glassCtx;
-      gCtx.clearRect(0, 0, 512, 256);
-      if (raining || this.screenSplash > 0.04) {
-        const dropCount = raining ? 42 : Math.floor(this.screenSplash * 28);
+    const isWet = raining || this.screenSplash > 0.025;
+
+    if (isWet) {
+      this.glassMesh.visible = true;
+      this.glassWasWet = true;
+      this.rainTick += dt;
+      if (this.rainTick >= 0.055) {
+        this.rainTick = 0;
+        const gCtx = this.glassCtx;
+        gCtx.clearRect(0, 0, 384, 192);
+        const dropCount = raining ? 34 : Math.floor(this.screenSplash * 24);
+        const alpha = raining ? 0.28 : this.screenSplash * 0.36;
+        gCtx.fillStyle = `rgba(218, 244, 255, ${alpha.toFixed(2)})`;
         for (let i = 0; i < dropCount; i++) {
           const d = this.rainDrops[i];
-          d.y += d.spd * 0.045;
-          if (d.y > 256) {
-            d.y = -8;
-            d.x = Math.random() * 512;
+          d.y += d.spd * 0.055;
+          if (d.y > 196) {
+            d.y = -6;
+            d.x = Math.random() * 384;
           }
-          const alpha = raining ? 0.34 : this.screenSplash * 0.42;
-          gCtx.fillStyle = `rgba(218, 244, 255, ${alpha.toFixed(2)})`;
           gCtx.beginPath();
-          gCtx.ellipse(d.x, d.y, d.r * 0.85, d.r * (raining ? 2.6 : 1.4), 0, 0, Math.PI * 2);
+          gCtx.ellipse(d.x, d.y, d.r * 0.8, d.r * (raining ? 2.4 : 1.3), 0, 0, Math.PI * 2);
           gCtx.fill();
         }
+        this.glassTex.needsUpdate = true;
       }
-      this.glassTex.needsUpdate = true;
+    } else if (this.glassWasWet) {
+      this.glassWasWet = false;
+      this.glassMesh.visible = false;
     }
 
-    // Update diegetic marine instrument cluster (~20 Hz)
+    // 5. Update Diegetic Marine Instrument Cluster (~15 Hz -> crisp & super lightweight!)
     this.dashTimer += dt;
-    if (this.dashTimer >= 0.05) {
+    if (this.dashTimer >= 0.066) {
       this.dashTimer = 0;
-      this._drawDashboard(physics, gameState, distNext);
+      this._drawDashboard(physics, gameState, nextGate, settings);
     }
   }
 
-  _drawDashboard(physics, gameState, distNext) {
+  /**
+   * Computes silky-smooth, horizon-stabilized 1st-person Driver Camera pose directly from boatRoot.
+   */
+  applyDriverCamera(dt, physics, worldTime, settings, isDraggingFreeLook) {
+    const dc = physics.boat?.driverCam || { eyeX: 0, eyeY: 1.15, eyeZ: -0.32, lookDrop: 1.1, horizonLock: 0.35, leanAmount: 0.08 };
+    const shakeScale = settings?.values?.cameraShake ?? 0.7;
+    const lookAheadOn = settings?.values?.driverLookAhead !== false;
+
+    // Seat vertical spring-damper absorbs landing impacts & chop smoothly (zero jitter!)
+    const dvY = (physics.vy - this.prevBoatVy) / Math.max(0.004, dt);
+    this.prevBoatVy = physics.vy;
+    const impulse = THREE.MathUtils.clamp(-dvY * 0.0018, -0.10, 0.10) * shakeScale;
+    this.headHeaveVel += (impulse - this.headHeave * 26.0 - this.headHeaveVel * 8.5) * dt;
+    this.headHeave = THREE.MathUtils.clamp(this.headHeave + this.headHeaveVel * dt, -0.14, 0.12);
+
+    // Smooth harmonic engine/wave breathing (pure continuous sine, zero Math.random!)
+    const speedRatio = Math.min(1.2, Math.hypot(physics.vx, physics.vz) / 42);
+    const humY = Math.sin(worldTime * (11 + speedRatio * 14)) * 0.0022 * speedRatio * shakeScale;
+    const swayX = Math.cos(worldTime * 2.4) * 0.004 * shakeScale;
+
+    // G-force lateral lean into cornering + apex look-ahead yaw
+    const targetLat = THREE.MathUtils.clamp(physics.steerState * (dc.leanAmount ?? 0.08), -0.18, 0.18);
+    this.headLateral = THREE.MathUtils.lerp(this.headLateral, targetLat, Math.min(1, dt * 7.5));
+
+    const targetLookYaw = lookAheadOn ? physics.steerState * 0.15 + physics.angVel * 0.045 : 0;
+    this.headLookYaw = THREE.MathUtils.lerp(this.headLookYaw, targetLookYaw, Math.min(1, dt * 6.8));
+
+    if (!isDraggingFreeLook) {
+      this.freeLookYaw = THREE.MathUtils.lerp(this.freeLookYaw, 0, Math.min(1, dt * 7.0));
+      this.freeLookPitch = THREE.MathUtils.lerp(this.freeLookPitch, 0, Math.min(1, dt * 7.0));
+    }
+
+    // Ensure boatRoot world matrix is current before transforming eye & look target!
+    this.boatRoot.updateMatrixWorld(true);
+
+    this._localEye.set(
+      (dc.eyeX || 0) + this.headLateral + swayX,
+      dc.eyeY + this.headHeave + humY,
+      dc.eyeZ
+    );
+
+    const totalYaw = this.headLookYaw + this.freeLookYaw;
+    const lookDist = 26.0;
+    this._localLook.set(
+      this._localEye.x + Math.sin(totalYaw) * lookDist,
+      dc.eyeY - (dc.lookDrop ?? 1.1) + Math.sin(this.freeLookPitch) * 10.0,
+      dc.eyeZ + Math.cos(totalYaw) * lookDist
+    );
+
+    this._worldEye.copy(this._localEye).applyMatrix4(this.boatRoot.matrixWorld);
+    this._worldLook.copy(this._localLook).applyMatrix4(this.boatRoot.matrixWorld);
+
+    // Smooth impact tremor using continuous phase waves instead of white noise
+    const imp = physics.screenShake * 0.16 * shakeScale;
+    if (imp > 0.001) {
+      this._worldEye.x += Math.sin(worldTime * 43.0) * imp;
+      this._worldEye.y += Math.cos(worldTime * 51.0) * imp;
+    }
+
+    this.camera.position.copy(this._worldEye);
+    this.camera.up.set(0, 1, 0);
+    this.camera.lookAt(this._worldLook);
+
+    // Natural inner-ear horizon stabilization vs boat hull banking
+    const horizonLock = dc.horizonLock ?? 0.35;
+    const desiredCamRoll = -physics.roll * (1.0 - horizonLock);
+    this.headRoll = THREE.MathUtils.lerp(this.headRoll, desiredCamRoll, Math.min(1, dt * 10.5));
+    this.camera.rotateZ(this.headRoll);
+  }
+
+  _drawDashboard(physics, gameState, nextGate, settings) {
     const ctx = this.dashCtx;
     const W = 512;
     const H = 176;
-    const pal = STYLE_PALETTES[this.currentStyle] || STYLE_PALETTES.racing;
+    const style = physics.boat?.driverCam?.style || 'racing';
+    const theme = GAUGE_THEMES[style] || GAUGE_THEMES.racing;
+    const useKmh = settings?.values?.speedUnit !== 'kts';
+    const speedMs = Math.hypot(physics.vx, physics.vz);
+    const speedVal = Math.round(speedMs * (useKmh ? 3.6 : 1.9438));
+    const unitLbl = useKmh ? 'KM/H' : 'KTS';
+    const maxScale = useKmh ? 220 : 120;
+    const speedFrac = Math.min(1, speedVal / maxScale);
 
-    ctx.fillStyle = '#07131f';
+    ctx.fillStyle = theme.bg;
     ctx.fillRect(0, 0, W, H);
-    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.18)';
     ctx.lineWidth = 3;
     ctx.strokeRect(4, 4, W - 8, H - 8);
 
-    const knots = Math.round(Math.hypot(physics.vx, physics.vz) * 1.9438);
-    const speedFrac = Math.min(1, knots / 120);
+    // Relative bearing to next gate
+    let relBearing = 0;
+    let distNext = 0;
+    if (nextGate) {
+      const dx = nextGate.x - physics.x;
+      const dz = nextGate.z - physics.z;
+      distNext = Math.round(Math.hypot(dx, dz));
+      const targetYaw = Math.atan2(dx, dz);
+      relBearing = Math.atan2(Math.sin(targetYaw - physics.yaw), Math.cos(targetYaw - physics.yaw));
+    }
+
+    if (theme.mode === 'compass') {
+      // Heritage Padma Sampan Brass Compass & Navigator Slate
+      ctx.strokeStyle = '#d97706';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(8, 8, W - 16, H - 16);
+
+      // Left Brass Compass Dial pointing toward Next Gate
+      const cx = 104;
+      const cy = 88;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 58, 0, Math.PI * 2);
+      ctx.fillStyle = '#291c0e';
+      ctx.fill();
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(-relBearing);
+      ctx.fillStyle = '#10b981';
+      ctx.beginPath();
+      ctx.moveTo(0, -44);
+      ctx.lineTo(12, 10);
+      ctx.lineTo(0, 2);
+      ctx.lineTo(-12, 10);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // Center Speed & Gate
+      ctx.fillStyle = '#fef3c7';
+      ctx.font = 'bold 50px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(String(speedVal), 262, 98);
+      ctx.fillStyle = '#fbbf24';
+      ctx.font = 'bold 16px system-ui, sans-serif';
+      ctx.fillText(unitLbl, 262, 126);
+
+      // Right Fuel/Hull & Gate Distance
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#fde68a';
+      ctx.font = 'bold 16px system-ui, sans-serif';
+      ctx.fillText(`GATE ${String(Math.min(16, gameState.nextGate + 1)).padStart(2, '0')}/16`, 356, 56);
+      ctx.fillStyle = '#34d399';
+      ctx.font = 'bold 30px system-ui, sans-serif';
+      ctx.fillText(`${distNext}m`, 356, 92);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = 'bold 15px system-ui, sans-serif';
+      const hullPct = Math.round((physics.hull / Math.max(1, physics.maxHull)) * 100);
+      ctx.fillText(`FUEL ${Math.round(physics.fuel)}% · HULL ${hullPct}%`, 332, 138);
+
+      this.dashTex.needsUpdate = true;
+      return;
+    }
+
+    // Top RPM / Shift LED bar for racing/sport/patrol/analog helms
+    const leds = 14;
+    const activeLeds = Math.round(speedFrac * leds);
+    for (let i = 0; i < leds; i++) {
+      const lx = 152 + i * 15;
+      ctx.fillStyle =
+        i >= activeLeds
+          ? 'rgba(255,255,255,0.08)'
+          : i > 10
+          ? '#ef4444'
+          : i > 6
+          ? '#f59e0b'
+          : '#22c55e';
+      ctx.fillRect(lx, 12, 11, 8);
+    }
 
     // Center Speedometer Arc
     const cx = W * 0.5;
-    const cy = H * 0.72;
+    const cy = H * 0.74;
     ctx.beginPath();
-    ctx.arc(cx, cy, 58, Math.PI * 0.85, Math.PI * 2.15);
-    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
-    ctx.lineWidth = 12;
+    ctx.arc(cx, cy, 56, Math.PI * 0.85, Math.PI * 2.15);
+    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+    ctx.lineWidth = 11;
     ctx.lineCap = 'round';
     ctx.stroke();
 
     ctx.beginPath();
-    ctx.arc(cx, cy, 58, Math.PI * 0.85, Math.PI * (0.85 + speedFrac * 1.3));
-    ctx.strokeStyle = physics.boosting ? '#f59e0b' : pal.accentHex;
-    ctx.lineWidth = 12;
+    ctx.arc(cx, cy, 56, Math.PI * 0.85, Math.PI * (0.85 + speedFrac * 1.3));
+    ctx.strokeStyle = physics.boosting ? '#fbbf24' : theme.ring;
+    ctx.lineWidth = 11;
     ctx.stroke();
 
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 42px Rajdhani, sans-serif';
+    ctx.fillStyle = theme.text;
+    ctx.font = 'bold 42px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(String(knots), cx, cy - 2);
-    ctx.fillStyle = '#38bdf8';
-    ctx.font = 'bold 14px Outfit, sans-serif';
-    ctx.fillText('KTS', cx, cy + 18);
+    ctx.fillText(String(speedVal), cx, cy - 2);
+    ctx.fillStyle = theme.accent;
+    ctx.font = 'bold 13px system-ui, sans-serif';
+    ctx.fillText(unitLbl, cx, cy + 18);
 
-    // Left Gauge: FUEL & HULL bars
+    // Left Gauge Bars: FUEL & HULL
     const drawMiniBar = (x, y, label, pct, color) => {
-      ctx.fillStyle = 'rgba(226,238,248,0.75)';
-      ctx.font = 'bold 13px Outfit, sans-serif';
+      ctx.fillStyle = 'rgba(226,238,248,0.78)';
+      ctx.font = 'bold 13px system-ui, sans-serif';
       ctx.textAlign = 'left';
       ctx.fillText(label, x, y);
       ctx.textAlign = 'right';
-      ctx.fillStyle = '#f8fafc';
+      ctx.fillStyle = theme.text;
       ctx.fillText(`${Math.round(pct)}%`, x + 132, y);
       ctx.fillStyle = 'rgba(255,255,255,0.12)';
-      ctx.fillRect(x, y + 8, 132, 12);
+      ctx.fillRect(x, y + 7, 132, 11);
       ctx.fillStyle = color;
-      ctx.fillRect(x, y + 8, 132 * Math.max(0, Math.min(1, pct / 100)), 12);
+      ctx.fillRect(x, y + 7, 132 * Math.max(0, Math.min(1, pct / 100)), 11);
     };
 
     const hullPct = (physics.hull / Math.max(1, physics.maxHull)) * 100;
-    drawMiniBar(26, 52, 'FUEL', physics.fuel, '#f59e0b');
-    drawMiniBar(26, 114, 'HULL', hullPct, hullPct < 30 ? '#ef4444' : '#22c55e');
+    drawMiniBar(24, 54, 'FUEL', physics.fuel, '#f59e0b');
+    drawMiniBar(24, 116, 'HULL', hullPct, hullPct < 30 ? '#ef4444' : '#22c55e');
 
-    // Right Gauge: BOOST & NEXT GATE
-    drawMiniBar(354, 52, 'BOOST', physics.boost, physics.boosting ? '#fbbf24' : '#22d3ee');
+    // Right Gauge: BOOST + Dynamic Waypoint Arrow & Next Gate Distance
+    drawMiniBar(356, 54, 'BOOST', physics.boost, physics.boosting ? '#fbbf24' : '#22d3ee');
 
     ctx.textAlign = 'left';
-    ctx.fillStyle = 'rgba(226,238,248,0.75)';
-    ctx.font = 'bold 13px Outfit, sans-serif';
-    ctx.fillText(`GATE ${String(Math.min(16, gameState.nextGate + 1)).padStart(2, '0')}/16`, 354, 114);
+    ctx.fillStyle = 'rgba(226,238,248,0.78)';
+    ctx.font = 'bold 13px system-ui, sans-serif';
+    ctx.fillText(`GATE ${String(Math.min(16, gameState.nextGate + 1)).padStart(2, '0')}/16`, 356, 114);
     ctx.fillStyle = '#fbbf24';
-    ctx.font = 'bold 28px Rajdhani, sans-serif';
-    ctx.fillText(`${distNext}m`, 354, 146);
+    ctx.font = 'bold 27px system-ui, sans-serif';
+    ctx.fillText(`${distNext}m`, 356, 146);
 
-    const deg = (((Math.round((-physics.yaw * 180) / Math.PI) + 180) % 360) + 360) % 360;
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#cbd5e1';
-    ctx.font = 'bold 18px Rajdhani, sans-serif';
-    ctx.fillText(`${String(deg).padStart(3, '0')}°`, 486, 144);
+    // Directional Bearing Arrow to Next Gate
+    ctx.save();
+    ctx.translate(466, 132);
+    ctx.rotate(-relBearing);
+    ctx.fillStyle = '#22d3ee';
+    ctx.beginPath();
+    ctx.moveTo(0, -16);
+    ctx.lineTo(11, 12);
+    ctx.lineTo(0, 6);
+    ctx.lineTo(-11, 12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
 
     this.dashTex.needsUpdate = true;
   }

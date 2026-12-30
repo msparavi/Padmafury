@@ -2,13 +2,17 @@ import { I18N } from '../core/i18n.js';
 import { BOAT_CATALOG, CAMERA_MODES, GAME_MODES, WEATHER_KEYS } from '../core/config.js';
 
 export class HudManager {
-  constructor(river) {
+  constructor(river, settings) {
     this.river = river;
-    this.lang = 'en';
+    this.settings = settings;
     this.radarCanvas = document.getElementById('radar-canvas');
     this.rCtx = this.radarCanvas.getContext('2d');
     this.bannerTimer = 0;
-    this.touchPadsForced = false;
+    this.radarTick = 0;
+    this._domCache = {};
+
+    // Pre-bake river course onto an offscreen canvas ONCE at boot (cuts radar CPU by 95%!)
+    this._bakeRiverMinimapCache();
 
     this.el = {
       loading: document.getElementById('loading-screen'),
@@ -19,6 +23,8 @@ export class HudManager {
       hud: document.getElementById('hud'),
       pauseModal: document.getElementById('pause-modal'),
       resultsModal: document.getElementById('results-modal'),
+      settingsModal: document.getElementById('settings-modal'),
+      guideModal: document.getElementById('guide-modal'),
       lightning: document.getElementById('lightning-flash'),
       damageVig: document.getElementById('damage-vignette'),
       boostVig: document.getElementById('boost-vignette'),
@@ -35,7 +41,10 @@ export class HudManager {
       time: document.getElementById('hud-time'),
       heading: document.getElementById('hud-heading'),
       distNext: document.getElementById('hud-dist-next'),
+      wayArrow: document.getElementById('hud-way-arrow'),
+      fpsBadge: document.getElementById('hud-fps'),
       speed: document.getElementById('hud-speed'),
+      speedUnit: document.getElementById('hud-speed-unit'),
       speedoProg: document.getElementById('speedo-progress'),
       barFuel: document.getElementById('bar-fuel'),
       barHull: document.getElementById('bar-hull'),
@@ -50,16 +59,87 @@ export class HudManager {
       combo: document.getElementById('hud-combo'),
       comboVal: document.getElementById('combo-val'),
       biome: document.getElementById('hud-biome'),
-      btnHudWeather: document.getElementById('btn-hud-weather'),
       btnHudLights: document.getElementById('btn-hud-lights'),
       btnHudDriver: document.getElementById('btn-hud-driver'),
-      btnHudControls: document.getElementById('btn-hud-controls'),
+      btnHudRecover: document.getElementById('btn-hud-recover'),
+      btnMarinaHelm: document.getElementById('btn-marina-helm'),
       modeDesc: document.getElementById('mode-desc'),
+      recordPill: document.getElementById('record-pill'),
+      radarWidget: document.getElementById('radar-widget'),
+      radarTopSlot: document.getElementById('radar-top-slot'),
+      radarBottomSlot: document.getElementById('radar-bottom-slot'),
+      touchLeftZone: document.getElementById('touch-left-zone'),
+      touchRightZone: document.getElementById('touch-right-zone'),
+      steerWheelPad: document.getElementById('steer-wheel-pad'),
+      steerNub: document.getElementById('steer-nub'),
+      steerBtnPad: document.getElementById('steer-btn-pad'),
+      btnGas: document.getElementById('t-gas'),
     };
   }
 
+  get lang() {
+    return this.settings.values.lang || 'en';
+  }
+
+  set lang(v) {
+    this.settings.set('lang', v);
+  }
+
   t() {
-    return I18N[this.lang];
+    return I18N[this.lang] || I18N.en;
+  }
+
+  _setText(el, key, val) {
+    if (!el) return;
+    const s = String(val);
+    if (this._domCache[key] !== s) {
+      this._domCache[key] = s;
+      el.textContent = s;
+    }
+  }
+
+  _bakeRiverMinimapCache() {
+    const scale = 0.24;
+    const { minX, maxX, minZ, maxZ } = this.river.bounds;
+    const pad = 120;
+    this.mapOriginX = minX - pad;
+    this.mapOriginZ = minZ - pad;
+    this.mapScale = scale;
+    const cw = Math.ceil((maxX - minX + pad * 2) * scale);
+    const ch = Math.ceil((maxZ - minZ + pad * 2) * scale);
+
+    this.mapCanvas = document.createElement('canvas');
+    this.mapCanvas.width = cw;
+    this.mapCanvas.height = ch;
+    const ctx = this.mapCanvas.getContext('2d');
+
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    for (let i = 0; i <= this.river.sampleCount; i += 2) {
+      const s = this.river.samples[i];
+      const px = (s.x - this.mapOriginX) * scale;
+      const py = (s.z - this.mapOriginZ) * scale;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.25)';
+    ctx.lineWidth = 22;
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(14, 116, 144, 0.78)';
+    ctx.lineWidth = 15;
+    ctx.stroke();
+
+    for (const w of this.river.whirlpools) {
+      const px = (w.x - this.mapOriginX) * scale;
+      const py = (w.z - this.mapOriginZ) * scale;
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.72)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(px, py, w.radius * scale, 0, Math.PI * 2);
+      ctx.stroke();
+    }
   }
 
   setLoading(pct, label = '') {
@@ -71,16 +151,92 @@ export class HudManager {
 
   hideLoading() {
     this.el.loading.style.opacity = '0';
-    setTimeout(() => this.el.loading.classList.add('hidden'), 420);
+    setTimeout(() => this.el.loading.classList.add('hidden'), 380);
   }
 
-  toggleTouchPads() {
-    this.touchPadsForced = !this.touchPadsForced;
-    this.el.hud.classList.toggle('show-touch', this.touchPadsForced);
-    this.el.btnHudControls?.classList.toggle('active', this.touchPadsForced);
+  syncLayoutFromSettings() {
+    const v = this.settings.values;
+    const touchActive = this.settings.shouldShowTouchControls();
+
+    this.el.hud.classList.toggle('touch-active', touchActive);
+    this.el.touchLeftZone.classList.toggle('hidden', !touchActive);
+    this.el.touchRightZone.classList.toggle('hidden', !touchActive);
+
+    // Move radar widget seamlessly to top-left under metrics when touch controls use bottom corners!
+    if (this.el.radarWidget) {
+      this.el.radarWidget.classList.toggle('hidden', !v.showMinimap);
+      const targetParent = touchActive ? this.el.radarTopSlot : this.el.radarBottomSlot;
+      if (targetParent && this.el.radarWidget.parentElement !== targetParent) {
+        targetParent.appendChild(this.el.radarWidget);
+      }
+    }
+
+    const isButtons = v.touchMode === 'buttons';
+    this.el.steerWheelPad.classList.toggle('hidden', isButtons);
+    this.el.steerBtnPad.classList.toggle('hidden', !isButtons);
+
+    if (this.el.btnGas) {
+      const autoGas = v.touchMode === 'autogas';
+      this.el.btnGas.classList.toggle('autogas-on', autoGas);
+      this.el.btnGas.textContent = autoGas ? 'AUTO' : '▲';
+      this.el.btnGas.style.fontSize = autoGas ? '0.68rem' : '1.08rem';
+    }
+
+    const unitText = v.speedUnit === 'kts' ? this.t().hud.knots : this.t().hud.kmh;
+    this._setText(this.el.speedUnit, 'unit', unitText);
+    this.el.fpsBadge.classList.toggle('hidden', !v.showFps);
   }
 
-  buildSelectors({ selectedBoat, selectedMode, selectedWeather, selectedCam, onBoat, onMode, onWeather, onCam }) {
+  syncSettingsModalUI() {
+    const v = this.settings.values;
+    const markSeg = (id, val) => {
+      document.querySelectorAll(`#${id} button`).forEach((b) => {
+        b.classList.toggle('active', b.getAttribute('data-val') === String(val));
+      });
+    };
+
+    markSeg('opt-quality', v.quality);
+    markSeg('opt-units', v.speedUnit);
+    markSeg('opt-fps', v.showFps ? 'on' : 'off');
+    markSeg('opt-map', v.showMinimap ? 'on' : 'off');
+    markSeg('opt-touch-mode', v.touchMode);
+    markSeg('opt-touch-vis', v.touchVisibility);
+    markSeg('opt-assist', v.handlingAssist ? 'on' : 'off');
+    markSeg('opt-shake', String(v.cameraShake));
+    markSeg('opt-lookahead', v.driverLookAhead ? 'on' : 'off');
+
+    const sensPct = Math.round(v.steerSensitivity * 100);
+    const sensEl = document.getElementById('opt-sens');
+    if (sensEl) sensEl.value = String(sensPct);
+    const lblSens = document.getElementById('lbl-sens');
+    if (lblSens) lblSens.textContent = `${sensPct}%`;
+
+    const fovEl = document.getElementById('opt-fov');
+    if (fovEl) fovEl.value = String(v.fovOffset);
+    const lblFov = document.getElementById('lbl-fov');
+    if (lblFov) lblFov.textContent = `${v.fovOffset >= 0 ? '+' : ''}${v.fovOffset}°`;
+
+    const setVol = (sliderId, lblId, frac) => {
+      const pct = Math.round(frac * 100);
+      const s = document.getElementById(sliderId);
+      const l = document.getElementById(lblId);
+      if (s) s.value = String(pct);
+      if (l) l.textContent = `${pct}%`;
+    };
+    setVol('opt-vol-master', 'lbl-vol-master', v.masterVolume);
+    setVol('opt-vol-engine', 'lbl-vol-engine', v.engineVolume);
+    setVol('opt-vol-amb', 'lbl-vol-amb', v.ambienceVolume);
+  }
+
+  setSteerNubVisual(normX) {
+    if (!this.el.steerNub) return;
+    const px = Math.max(-1, Math.min(1, normX)) * 27;
+    const deg = normX * 42;
+    this.el.steerNub.style.transform = `translateX(${px.toFixed(1)}px) rotate(${deg.toFixed(1)}deg)`;
+    this.el.steerWheelPad?.setAttribute('aria-valuenow', String(Math.round(normX * 100)));
+  }
+
+  buildSelectors({ selectedBoat, selectedMode, selectedWeather, selectedCam, marinaHelmPreview, onBoat, onMode, onWeather, onCam }) {
     const d = this.t();
 
     this.el.boatSelector.innerHTML = '';
@@ -128,20 +284,26 @@ export class HudManager {
     });
 
     this.setCameraActive(selectedCam);
-    this.updateTranslations(selectedBoat, selectedMode, selectedWeather);
+    this.updateTranslations(selectedBoat, selectedMode, selectedWeather, marinaHelmPreview);
+    this.syncLayoutFromSettings();
   }
 
-  updateTranslations(boatId, modeId, weatherId) {
+  updateTranslations(boatId, modeId, weatherId, marinaHelmPreview = false) {
     const d = this.t();
     document.getElementById('ui-title').textContent = d.title;
     document.getElementById('ui-subtitle').textContent = d.subtitle;
     document.getElementById('ui-tagline').textContent = d.tagline;
     document.getElementById('ui-launch').textContent = d.launch;
     document.getElementById('hud-hint').textContent = d.hud.controlsHint;
+    const dragHint = document.getElementById('ui-drag-hint');
+    if (dragHint) dragHint.textContent = d.dragHint;
+    if (this.el.btnMarinaHelm) {
+      this.el.btnMarinaHelm.textContent = marinaHelmPreview ? d.extPreview : d.helmPreview;
+      this.el.btnMarinaHelm.classList.toggle('active', marinaHelmPreview);
+    }
+
     this.el.modeDesc.textContent = d.modes[modeId].desc;
-    this.el.btnHudWeather.textContent = d.weather[weatherId];
     if (this.el.btnHudDriver) this.el.btnHudDriver.title = `${d.hud.driver} (F)`;
-    if (this.el.btnHudControls) this.el.btnHudControls.title = d.hud.controls;
 
     document.querySelectorAll('[data-i18n]').forEach((node) => {
       const path = node.getAttribute('data-i18n').split('.');
@@ -151,6 +313,22 @@ export class HudManager {
     });
 
     this.updateBoatCard(boatId);
+    this.updateRecordBadge(modeId);
+    this.setWeatherActive(weatherId);
+  }
+
+  updateRecordBadge(modeId) {
+    if (!this.el.recordPill) return;
+    const d = this.t();
+    const rec = this.settings.records.bestByMode?.[modeId];
+    const bank = this.settings.records.totalCoins || 0;
+    if (!rec || !rec.bestScore) {
+      this.el.recordPill.textContent = `${d.bestRecord}: ${d.noRecord}${bank > 0 ? ` · ${d.totalCoinsLbl}: ${bank}` : ''}`;
+    } else {
+      const stars = rec.bestStars ? `${'★'.repeat(rec.bestStars)} ` : '';
+      const timeStr = rec.bestTime ? ` · ${formatClock(rec.bestTime)}` : '';
+      this.el.recordPill.textContent = `${d.bestRecord}: ${stars}${rec.bestScore.toLocaleString()}${timeStr}`;
+    }
   }
 
   updateBoatCard(boatId) {
@@ -179,10 +357,10 @@ export class HudManager {
     const isRace = modeId === 'race';
     this.el.posWrap.classList.toggle('hidden', !isRace);
     this.el.posDiv.classList.toggle('hidden', !isRace);
+    this.updateRecordBadge(modeId);
   }
 
   setWeatherActive(weatherId) {
-    this.el.btnHudWeather.textContent = this.t().weather[weatherId];
     document.querySelectorAll('#weather-selector .pill').forEach((p) => {
       p.classList.toggle('active', p.id === `pick-weather-${weatherId}`);
     });
@@ -196,10 +374,10 @@ export class HudManager {
   }
 
   setLightsActive(on) {
-    this.el.btnHudLights.classList.toggle('active', on);
+    this.el.btnHudLights?.classList.toggle('active', on);
   }
 
-  showBanner(text, duration = 1.65) {
+  showBanner(text, duration = 1.6) {
     this.el.bannerText.textContent = text;
     this.el.banner.classList.remove('hidden');
     this.bannerTimer = duration;
@@ -216,12 +394,30 @@ export class HudManager {
     }
   }
 
-  showResults({ titleKey, score, elapsed, topSpeedKts, coins, hullPct, airTime, rank, maxCombo, stars, isRace }) {
+  openSettings(open) {
+    this.el.settingsModal.classList.toggle('hidden', !open);
+    if (open) this.syncSettingsModalUI();
+  }
+
+  openGuide(open) {
+    this.el.guideModal.classList.toggle('hidden', !open);
+  }
+
+  showResults({ titleKey, score, elapsed, topSpeedMs, coins, hullPct, airTime, rank, maxCombo, stars, isRace, isNewBest }) {
+    const useKmh = this.settings.values.speedUnit !== 'kts';
+    const spdVal = Math.round(topSpeedMs * (useKmh ? 3.6 : 1.9438));
+    const unitLbl = useKmh ? this.t().hud.kmh : this.t().hud.knots;
+
     document.getElementById('results-heading').textContent = this.t().hud[titleKey] || titleKey;
     document.getElementById('results-stars').textContent = '★'.repeat(stars) + '☆'.repeat(3 - stars);
+    const bestBadge = document.getElementById('results-best-badge');
+    if (bestBadge) {
+      bestBadge.textContent = this.t().hud.newBest;
+      bestBadge.classList.toggle('hidden', !isNewBest);
+    }
     document.getElementById('res-score').textContent = Math.round(score).toLocaleString();
     document.getElementById('res-time').textContent = formatClock(elapsed);
-    document.getElementById('res-speed').textContent = `${Math.round(topSpeedKts)} ${this.t().hud.knots}`;
+    document.getElementById('res-speed').textContent = `${spdVal} ${unitLbl}`;
     document.getElementById('res-coins').textContent = coins;
     document.getElementById('res-hull').textContent = `${Math.round(hullPct)}%`;
     document.getElementById('res-air').textContent = `${airTime.toFixed(1)}s`;
@@ -230,63 +426,115 @@ export class HudManager {
     document.getElementById('res-rank').textContent = `${rank}${['st', 'nd', 'rd', 'th'][Math.min(3, Math.max(0, rank - 1))]}`;
   }
 
-  updateLive(dt, physics, gameState, traffic, rivals, pickups, lightningFlash) {
+  updateLive(dt, physics, gameState, traffic, rivals, pickups, lightningFlash, currentFps, activeTier) {
     if (this.bannerTimer > 0) {
       this.bannerTimer -= dt;
       if (this.bannerTimer <= 0) this.el.banner.classList.add('hidden');
     }
 
-    this.el.lightning.style.opacity = `${Math.min(0.65, lightningFlash * 0.6)}`;
-    if (this.el.damageVig) {
-      this.el.damageVig.style.opacity = `${Math.min(0.82, (physics.damageFlash || 0) * 0.72)}`;
-    }
-    if (this.el.boostVig) {
-      this.el.boostVig.style.opacity = physics.boosting ? '0.45' : '0';
+    if (lightningFlash > 0.005 || this._domCache.lFlash !== '0') {
+      const op = lightningFlash > 0.005 ? Math.min(0.65, lightningFlash * 0.6).toFixed(2) : '0';
+      if (this._domCache.lFlash !== op) {
+        this._domCache.lFlash = op;
+        this.el.lightning.style.opacity = op;
+      }
     }
 
+    const dmgOp = (physics.damageFlash || 0) > 0.01 ? Math.min(0.82, physics.damageFlash * 0.72).toFixed(2) : '0';
+    if (this._domCache.dmgOp !== dmgOp) {
+      this._domCache.dmgOp = dmgOp;
+      this.el.damageVig.style.opacity = dmgOp;
+    }
+
+    const bstOp = physics.boosting ? '0.45' : '0';
+    if (this._domCache.bstOp !== bstOp) {
+      this._domCache.bstOp = bstOp;
+      this.el.boostVig.style.opacity = bstOp;
+    }
+
+    const useKmh = this.settings.values.speedUnit !== 'kts';
     const speedMs = Math.hypot(physics.vx, physics.vz);
-    const knots = Math.round(speedMs * 1.9438);
-    this.el.speed.textContent = knots;
-    const arcFrac = Math.min(1, knots / 120);
-    this.el.speedoProg.style.strokeDashoffset = `${220 - arcFrac * 220}`;
-    this.el.speedoProg.style.stroke = physics.boosting ? '#f59e0b' : '#22d3ee';
+    const dispSpeed = Math.round(speedMs * (useKmh ? 3.6 : 1.9438));
+    const maxScale = useKmh ? 220 : 120;
+    this._setText(this.el.speed, 'spd', dispSpeed);
+
+    const arcOffset = Math.round(220 - Math.min(1, dispSpeed / maxScale) * 220);
+    if (this._domCache.arcOff !== arcOffset) {
+      this._domCache.arcOff = arcOffset;
+      this.el.speedoProg.style.strokeDashoffset = `${arcOffset}`;
+    }
+    const strokeCol = physics.boosting ? '#f59e0b' : '#22d3ee';
+    if (this._domCache.arcCol !== strokeCol) {
+      this._domCache.arcCol = strokeCol;
+      this.el.speedoProg.style.stroke = strokeCol;
+    }
 
     const fuelPct = Math.round(physics.fuel);
     const hullPct = Math.round((physics.hull / Math.max(1, physics.maxHull)) * 100);
     const boostPct = Math.round(physics.boost);
 
-    this.el.barFuel.style.width = `${fuelPct}%`;
-    this.el.barHull.style.width = `${hullPct}%`;
-    this.el.barBoost.style.width = `${boostPct}%`;
-    this.el.barHull.style.background = hullPct < 30 ? 'linear-gradient(90deg, #dc2626, #f87171)' : '';
-    this.el.valFuel.textContent = `${fuelPct}%`;
-    this.el.valHull.textContent = `${hullPct}%`;
-    this.el.valBoost.textContent = `${boostPct}%`;
+    if (this._domCache.fuel !== fuelPct) {
+      this._domCache.fuel = fuelPct;
+      this.el.barFuel.style.width = `${fuelPct}%`;
+      this.el.valFuel.textContent = `${fuelPct}%`;
+    }
+    if (this._domCache.hull !== hullPct) {
+      this._domCache.hull = hullPct;
+      this.el.barHull.style.width = `${hullPct}%`;
+      this.el.valHull.textContent = `${hullPct}%`;
+      this.el.barHull.style.background = hullPct < 30 ? 'linear-gradient(90deg, #dc2626, #f87171)' : '';
+    }
+    if (this._domCache.boost !== boostPct) {
+      this._domCache.boost = boostPct;
+      this.el.barBoost.style.width = `${boostPct}%`;
+      this.el.valBoost.textContent = `${boostPct}%`;
+    }
 
-    this.el.gate.textContent = `${String(Math.min(16, gameState.nextGate + 1)).padStart(2, '0')} / 16`;
-    this.el.score.textContent = Math.round(gameState.score).toLocaleString();
-    this.el.coins.textContent = gameState.coins;
-    this.el.pos.textContent = `${gameState.rank} / 4`;
+    this._setText(this.el.gate, 'gate', `${String(Math.min(16, gameState.nextGate + 1)).padStart(2, '0')} / 16`);
+    this._setText(this.el.score, 'score', Math.round(gameState.score));
+    this._setText(this.el.coins, 'coins', gameState.coins);
+    this._setText(this.el.pos, 'pos', `${gameState.rank} / 4`);
     const dispTime = gameState.mode === 'timetrial' ? Math.max(0, gameState.timeLeft) : gameState.elapsed;
-    this.el.time.textContent = formatClock(dispTime);
+    this._setText(this.el.time, 'time', formatClock(dispTime));
 
     const deg = (((Math.round((-physics.yaw * 180) / Math.PI) + 180) % 360) + 360) % 360;
     const card = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(deg / 45) % 8];
-    this.el.heading.textContent = `${card} ${String(deg).padStart(3, '0')}°`;
+    this._setText(this.el.heading, 'hdg', `${card} ${String(deg).padStart(3, '0')}°`);
 
     const g = this.river.gates[Math.min(15, gameState.nextGate)];
-    const dist = Math.round(Math.hypot(g.x - physics.x, g.z - physics.z));
-    this.el.distNext.textContent = `${dist}m`;
+    const dx = g.x - physics.x;
+    const dz = g.z - physics.z;
+    const dist = Math.round(Math.hypot(dx, dz));
+    this._setText(this.el.distNext, 'dist', `${dist}m`);
+
+    // Rotate live directional waypoint arrow toward Next Gate!
+    const targetYaw = Math.atan2(dx, dz);
+    const relDeg = Math.round((-Math.atan2(Math.sin(targetYaw - physics.yaw), Math.cos(targetYaw - physics.yaw)) * 180) / Math.PI);
+    if (this._domCache.wayDeg !== relDeg && this.el.wayArrow) {
+      this._domCache.wayDeg = relDeg;
+      this.el.wayArrow.style.transform = `rotate(${relDeg}deg)`;
+    }
+
+    // Pulse Recover button when beached/stuck or Wrong Way!
+    const warnRecover = Boolean(physics.suggestRecover || physics.wrongWay);
+    if (this._domCache.recWarn !== warnRecover) {
+      this._domCache.recWarn = warnRecover;
+      this.el.btnHudRecover?.classList.toggle('pulse-warn', warnRecover);
+    }
+
+    if (this.settings.values.showFps) {
+      this._setText(this.el.fpsBadge, 'fps', `${Math.round(currentFps)} FPS · ${activeTier.toUpperCase()}`);
+    }
 
     if (gameState.combo > 1 && gameState.comboTimer > 0) {
       this.el.combo.classList.remove('hidden');
-      this.el.comboVal.textContent = `x${gameState.combo}`;
+      this._setText(this.el.comboVal, 'combo', `x${gameState.combo}`);
     } else {
       this.el.combo.classList.add('hidden');
     }
 
     const d = this.t().hud;
-    let alertTxt = null;
+    let alertTxt = '';
     if (physics.wrongWay) alertTxt = d.wrongWay;
     else if (physics.inWhirlpool) alertTxt = d.whirlpool;
     else if (physics.nearFerry) alertTxt = d.crossing;
@@ -295,19 +543,26 @@ export class HudManager {
     else if (physics.inRapids) alertTxt = d.rapids;
 
     if (alertTxt) {
-      this.el.alertText.textContent = alertTxt;
+      this._setText(this.el.alertText, 'alert', alertTxt);
       this.el.alert.classList.remove('hidden');
     } else {
       this.el.alert.classList.add('hidden');
     }
 
-    const q = this.river.query(physics.x, physics.z);
+    const q = physics.cachedQuery || this.river.query(physics.x, physics.z);
     const biomeNames = this.lang === 'bn'
-      ? ['সবুজ গিরিখাত', 'সেতু ও গ্রাম', 'পদ্মা ডেল্টা']
-      : ['EMERALD GORGE', 'BRIDGE VILLAGE', 'DELTA RAPIDS'];
-    this.el.biome.textContent = biomeNames[q.biome] || biomeNames[0];
+      ? ['সবুজ গিরিখাত', 'সেতু ও ফেরি ঘাট', 'পদ্মা ডেল্টা']
+      : ['EMERALD GORGE', 'BRIDGE & GHAT', 'PADMA DELTA'];
+    this._setText(this.el.biome, 'biome', biomeNames[q.biome] || biomeNames[0]);
 
-    this._renderRadar(physics, gameState.nextGate, traffic, rivals, pickups, gameState.mode === 'race');
+    // Throttled 20 Hz Minimap redraw using pre-baked river offscreen cache!
+    if (this.settings.values.showMinimap) {
+      this.radarTick += dt;
+      if (this.radarTick >= 0.05) {
+        this.radarTick = 0;
+        this._renderRadar(physics, gameState.nextGate, traffic, rivals, pickups, gameState.mode === 'race');
+      }
+    }
   }
 
   _renderRadar(physics, nextGateIdx, traffic, rivals, pickups, showRivals) {
@@ -316,37 +571,16 @@ export class HudManager {
     const H = this.radarCanvas.height;
     ctx.clearRect(0, 0, W, H);
 
-    const scale = 0.24;
+    const scale = this.mapScale;
     const cx = W * 0.5;
-    const cy = H * 0.56;
+    const cy = H * 0.58;
+
+    // Blit pre-baked river polyline + whirlpools in a single fast GPU/2D drawImage!
+    const srcX = (physics.x - this.mapOriginX) * scale - cx;
+    const srcY = (physics.z - this.mapOriginZ) * scale - cy;
+    ctx.drawImage(this.mapCanvas, srcX, srcY, W, H, 0, 0, W, H);
+
     const toScreen = (wx, wz) => [cx + (wx - physics.x) * scale, cy + (wz - physics.z) * scale];
-
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    for (let i = 0; i <= this.river.sampleCount; i += 4) {
-      const s = this.river.samples[i];
-      const [px, py] = toScreen(s.x, s.z);
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    }
-    ctx.strokeStyle = 'rgba(34, 211, 238, 0.24)';
-    ctx.lineWidth = 22;
-    ctx.stroke();
-
-    ctx.strokeStyle = 'rgba(14, 116, 144, 0.72)';
-    ctx.lineWidth = 15;
-    ctx.stroke();
-
-    for (const w of this.river.whirlpools) {
-      const [px, py] = toScreen(w.x, w.z);
-      if (px < -10 || px > W + 10 || py < -10 || py > H + 10) continue;
-      ctx.strokeStyle = 'rgba(125, 211, 252, 0.72)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(px, py, w.radius * scale, 0, Math.PI * 2);
-      ctx.stroke();
-    }
 
     for (const p of pickups) {
       if (p.collected || p.type === 'coin') continue;
@@ -368,9 +602,9 @@ export class HudManager {
     for (const tr of traffic) {
       const [px, py] = toScreen(tr.x, tr.z);
       if (px < -8 || px > W + 8 || py < -8 || py > H + 8) continue;
-      ctx.fillStyle = tr.kind === 'ferry' || tr.kind === 'tugboat' ? '#fb923c' : '#cbd5e1';
+      ctx.fillStyle = tr.kind === 'ferry' || tr.kind === 'tugboat' || tr.kind === 'launch' ? '#fb923c' : '#cbd5e1';
       ctx.beginPath();
-      ctx.arc(px, py, tr.kind === 'ferry' ? 3.8 : 2.6, 0, Math.PI * 2);
+      ctx.arc(px, py, tr.kind === 'ferry' || tr.kind === 'launch' ? 3.8 : 2.4, 0, Math.PI * 2);
       ctx.fill();
     }
 

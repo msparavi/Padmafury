@@ -1,7 +1,40 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { BOAT_CATALOG } from './config.js';
+
+const ASSET_CACHE_NAME = 'padma-fury-assets-v3';
+
+async function fetchCachedObjectUrl(url) {
+  if (typeof window === 'undefined' || !('caches' in window)) return null;
+  try {
+    const cache = await window.caches.open(ASSET_CACHE_NAME);
+    let resp = await cache.match(url);
+    if (!resp) {
+      resp = await fetch(url, { cache: 'force-cache' });
+      if (resp && resp.ok) {
+        cache.put(url, resp.clone()).catch(() => {});
+      }
+    }
+    if (resp && resp.ok) {
+      const blob = await resp.blob();
+      return URL.createObjectURL(blob);
+    }
+  } catch {
+    // Fallback cleanly to standard loader URL
+  }
+  return null;
+}
+
+async function runPool(items, concurrency, worker) {
+  let idx = 0;
+  const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (idx < items.length) {
+      const cur = items[idx++];
+      await worker(cur);
+    }
+  });
+  await Promise.all(runners);
+}
 
 function createFlatNormalTexture() {
   const data = new Uint8Array([128, 128, 255, 255]);
@@ -20,7 +53,6 @@ function createWakeFoamTexture() {
   const ctx = c.getContext('2d');
   ctx.clearRect(0, 0, size, size);
 
-  // Soft aerated radial ellipse with subtle turbulence
   const g = ctx.createRadialGradient(size * 0.5, size * 0.5, size * 0.04, size * 0.5, size * 0.5, size * 0.48);
   g.addColorStop(0.0, 'rgba(255,255,255,0.88)');
   g.addColorStop(0.35, 'rgba(232,248,255,0.56)');
@@ -29,13 +61,12 @@ function createWakeFoamTexture() {
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, size, size);
 
-  // Fine frothy bubbles & streaks
-  for (let i = 0; i < 160; i++) {
+  for (let i = 0; i < 140; i++) {
     const a = Math.random() * Math.PI * 2;
     const r = Math.random() * size * 0.36;
     const x = size * 0.5 + Math.cos(a) * r;
     const y = size * 0.5 + Math.sin(a) * r;
-    const rad = 2 + Math.random() * 11;
+    const rad = 2 + Math.random() * 10;
     const alpha = (1 - r / (size * 0.44)) * (0.08 + Math.random() * 0.16);
     ctx.fillStyle = `rgba(255,255,255,${alpha.toFixed(3)})`;
     ctx.beginPath();
@@ -55,35 +86,30 @@ function createWakeRibbonTexture() {
   c.width = w;
   c.height = h;
   const ctx = c.getContext('2d');
-  ctx.clearRect(0, 0, w, h);
+  const imgData = ctx.createImageData(w, h);
 
-  // Horizontal Kelvin V-arms + turbulent prop-wash down the center
   for (let y = 0; y < h; y++) {
-    const v = y / h; // 0 = near stern, 1 = far behind
+    const v = y / h;
     const armOffset = 0.08 + v * 0.34;
-    const imgData = ctx.createImageData(w, 1);
     for (let x = 0; x < w; x++) {
-      const u = x / w; // 0..1 across wake
+      const u = x / w;
       const dMid = Math.abs(u - 0.5);
-      // Center frothy prop-wash (tight & bright near stern)
-      const propWash = Math.exp(-Math.pow(dMid / (0.10 + v * 0.16), 2)) * (0.72 * (1 - v * 0.72));
-      // Twin bright Kelvin edge crests
+      const propWash = Math.exp(-Math.pow(dMid / (0.10 + v * 0.16), 2)) * (0.74 * (1 - v * 0.72));
       const armL = Math.exp(-Math.pow((dMid - armOffset) / (0.045 + v * 0.032), 2)) * 0.88;
-      // Subtle foam noise ripple
       const ripple = 0.78 + 0.22 * Math.sin(u * 52 + v * 19) * Math.cos(u * 29 - v * 33);
       const a = Math.min(1, (propWash + armL) * ripple);
-      const idx = x * 4;
+      const idx = (y * w + x) * 4;
       imgData.data[idx] = 240;
       imgData.data[idx + 1] = 251;
       imgData.data[idx + 2] = 255;
       imgData.data[idx + 3] = Math.round(a * 255);
     }
-    ctx.putImageData(imgData, 0, y);
   }
+  ctx.putImageData(imgData, 0, 0);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.flipY = false; // v=0 (row 0) starts narrow & bright at the boat stern, fanning wider backward!
+  tex.flipY = false;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
   return tex;
@@ -135,7 +161,6 @@ function createWhirlpoolTexture() {
   const cx = s / 2;
   const cy = s / 2;
 
-  // Deep swirling center
   const bg = ctx.createRadialGradient(cx, cy, 4, cx, cy, s * 0.48);
   bg.addColorStop(0.0, 'rgba(2, 18, 32, 0.90)');
   bg.addColorStop(0.28, 'rgba(6, 48, 72, 0.65)');
@@ -144,7 +169,6 @@ function createWhirlpoolTexture() {
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, s, s);
 
-  // Spiral foam arms
   for (let arm = 0; arm < 5; arm++) {
     const startAng = (arm / 5) * Math.PI * 2;
     ctx.beginPath();
@@ -171,14 +195,11 @@ function createWhirlpoolTexture() {
 export class AssetLibrary {
   constructor() {
     this.gltfLoader = new GLTFLoader();
-    this.rgbeLoader = new RGBELoader();
     this.texLoader = new THREE.TextureLoader();
     this.models = new Map();
     this.animations = new Map();
     this.textures = new Map();
-    this.hdris = new Map();
 
-    // Generate crisp procedural FX textures immediately (guaranteed offline, zero load failure!)
     this.textures.set('flat_normal', createFlatNormalTexture());
     this.textures.set('wake_foam', createWakeFoamTexture());
     this.textures.set('wake_ribbon', createWakeRibbonTexture());
@@ -189,30 +210,42 @@ export class AssetLibrary {
   }
 
   async loadAll(onProgress = () => {}) {
-    // Load hero realistic GLBs + full Quaternius CC0 variety pack (including pine1, palm1, rock3, rock_moss2!)
     const glbList = [
       ...BOAT_CATALOG.map((b) => [`boat_${b.id}`, b.model]),
+      ...BOAT_CATALOG.map((b) => [`cockpit_${b.id}`, b.cockpitModel]),
       ['boat_tugboat', './assets/models/boats/tugboat.glb'],
       ['boat_ferry', './assets/models/boats/ferry.glb'],
+      ['boat_sail_nouka', './assets/models/boats/sail_nouka.glb'],
+      ['world_padma_launch', './assets/models/world/padma_launch.glb'],
+      ['world_padma_ghat', './assets/models/world/padma_ghat.glb'],
+      ['world_jump_ramp', './assets/models/world/jump_ramp.glb'],
       ['world_suspension_bridge', './assets/models/world/suspension_bridge.glb'],
       ['world_stone_bridge', './assets/models/world/stone_bridge.glb'],
       ['world_lighthouse', './assets/models/world/lighthouse.glb'],
       ['world_boathouse', './assets/models/world/boathouse.glb'],
       ['world_dock_pier', './assets/models/world/dock_pier.glb'],
       ['world_stilt_house', './assets/models/world/stilt_house.glb'],
-      ['nature_pine', './assets/models/nature/q_pine2.glb'],
-      ['nature_pine1', './assets/models/nature/q_pine1.glb'],
+      ['nature_palm_pbr', './assets/models/nature/palm_pbr.glb'],
+      ['nature_willow_pbr', './assets/models/nature/willow_pbr.glb'],
       ['nature_palm', './assets/models/nature/q_palm2.glb'],
       ['nature_palm1', './assets/models/nature/q_palm1.glb'],
       ['nature_willow', './assets/models/nature/q_willow1.glb'],
+      ['nature_tropical', './assets/models/nature/tropical_tree.glb'],
+      ['nature_bamboo', './assets/models/nature/bamboo.glb'],
+      ['nature_kashful', './assets/models/nature/kashful.glb'],
+      ['nature_fern1', './assets/models/nature/fern1.glb'],
+      ['nature_fern2', './assets/models/nature/fern2.glb'],
       ['nature_bush', './assets/models/nature/q_bush1.glb'],
-      ['nature_mossy_boulder', './assets/models/nature/q_rock_moss1.glb'],
-      ['nature_mossy_boulder2', './assets/models/nature/q_rock_moss2.glb'],
-      ['nature_limestone_boulder', './assets/models/nature/q_rock1.glb'],
-      ['nature_limestone_boulder2', './assets/models/nature/q_rock3.glb'],
+      ['nature_mossy_boulder', './assets/models/nature/mossy_boulder.glb'],
+      ['nature_limestone_boulder', './assets/models/nature/limestone_boulder.glb'],
       ['nature_lilypad', './assets/models/nature/lilypad.glb'],
       ['nature_log', './assets/models/nature/wood_log.glb'],
-      ['prop_fuel', './assets/models/props/q_gascan.glb'],
+      ['prop_nav_buoy', './assets/models/props/nav_buoy.glb'],
+      ['prop_lifebuoy', './assets/models/props/lifebuoy.glb'],
+      ['prop_coin', './assets/models/props/gold_coin.glb'],
+      ['prop_fuel', './assets/models/props/fuel_can.glb'],
+      ['prop_crate', './assets/models/props/wooden_crate.glb'],
+      ['prop_barrel', './assets/models/props/barrel.glb'],
       ['wild_stork', './assets/models/wildlife/stork.glb'],
       ['wild_flamingo', './assets/models/wildlife/flamingo.glb'],
       ['wild_dolphin', './assets/models/wildlife/dolphin.glb'],
@@ -223,20 +256,25 @@ export class AssetLibrary {
       ['waternormals', './assets/textures/waternormals.jpg', true, false],
       ['grass_diff', './assets/textures/grass_rock_diff.jpg', true, true],
       ['grass_nor', './assets/textures/grass_rock_nor.jpg', true, false],
+      ['sand_diff', './assets/textures/sand_diff.jpg', true, true],
+      ['sand_nor', './assets/textures/sand_nor.jpg', true, false],
     ];
 
-    const total = glbList.length + texList.length + 1;
+    const total = glbList.length + texList.length;
     let done = 0;
     const tick = (label) => {
       done += 1;
       onProgress(Math.min(1, done / total), label);
     };
 
-    const loadTex = ([key, url, repeat, srgb]) =>
-      new Promise((resolve) => {
+    const loadTex = async ([key, url, repeat, srgb]) => {
+      const cachedUrl = await fetchCachedObjectUrl(url);
+      const srcUrl = cachedUrl || url;
+      await new Promise((resolve) => {
         this.texLoader.load(
-          url,
+          srcUrl,
           (t) => {
+            if (cachedUrl) URL.revokeObjectURL(cachedUrl);
             if (repeat) {
               t.wrapS = THREE.RepeatWrapping;
               t.wrapT = THREE.RepeatWrapping;
@@ -249,7 +287,7 @@ export class AssetLibrary {
           },
           undefined,
           () => {
-            console.warn('Texture failed:', url);
+            if (cachedUrl) URL.revokeObjectURL(cachedUrl);
             if (key === 'waternormals') {
               this.textures.set('waternormals', this.textures.get('flat_normal'));
             }
@@ -258,15 +296,21 @@ export class AssetLibrary {
           }
         );
       });
+    };
 
-    const loadGlb = ([key, url]) =>
-      new Promise((resolve) => {
+    const loadGlb = async ([key, url]) => {
+      const cachedUrl = await fetchCachedObjectUrl(url);
+      const srcUrl = cachedUrl || url;
+      await new Promise((resolve) => {
         this.gltfLoader.load(
-          url,
+          srcUrl,
           (gltf) => {
+            if (cachedUrl) URL.revokeObjectURL(cachedUrl);
             const root = gltf.scene;
             const heroShadow =
               key.startsWith('boat_') ||
+              key === 'world_padma_launch' ||
+              key === 'world_padma_ghat' ||
               key === 'world_boathouse' ||
               key === 'world_stone_bridge' ||
               key === 'world_suspension_bridge' ||
@@ -274,11 +318,11 @@ export class AssetLibrary {
             root.traverse((obj) => {
               if (obj.isMesh) {
                 obj.castShadow = heroShadow;
-                obj.receiveShadow = true;
+                obj.receiveShadow = !key.startsWith('cockpit_');
                 const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
                 mats.forEach((m) => {
                   if (m && m.isMeshStandardMaterial) {
-                    m.envMapIntensity = key.startsWith('boat_') ? 1.25 : 0.78;
+                    m.envMapIntensity = key.startsWith('boat_') || key.startsWith('cockpit_') ? 1.2 : 0.8;
                     if (key.startsWith('boat_')) {
                       m.roughness = Math.min(m.roughness ?? 0.45, 0.46);
                       m.metalness = Math.max(m.metalness ?? 0.1, 0.12);
@@ -296,42 +340,20 @@ export class AssetLibrary {
           },
           undefined,
           (err) => {
+            if (cachedUrl) URL.revokeObjectURL(cachedUrl);
             console.warn('GLB failed:', key, err);
             tick(key);
             resolve();
           }
         );
       });
+    };
 
-    const loadDayHdri = this.loadHDRI('day', './assets/hdri/day.hdr').finally(() => tick('day.hdr'));
-
-    await Promise.all([
-      loadDayHdri,
-      ...texList.map(loadTex),
-      ...glbList.map(loadGlb),
-    ]);
+    // Bounded concurrency prevents mobile browser socket congestion & memory spikes!
+    await runPool(texList, 4, loadTex);
+    await runPool(glbList, 6, loadGlb);
   }
 
-  loadHDRI(key, url) {
-    if (this.hdris.has(key)) return Promise.resolve(this.hdris.get(key));
-    return new Promise((resolve) => {
-      this.rgbeLoader.load(
-        url,
-        (tex) => {
-          tex.mapping = THREE.EquirectangularReflectionMapping;
-          this.hdris.set(key, tex);
-          resolve(tex);
-        },
-        undefined,
-        () => resolve(null)
-      );
-    });
-  }
-
-  /**
-   * Returns a cloned model normalized so its target dimension matches `size`,
-   * bottom (or center) rests cleanly at y=0, and X/Z centered.
-   */
   cloneNormalized(key, { length = null, height = null, width = null, rotY = 0, bottomAtZero = true } = {}) {
     const src = this.models.get(key);
     if (!src) return null;

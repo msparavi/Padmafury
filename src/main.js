@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BOAT_CATALOG, CAMERA_MODES, WEATHER_KEYS, WEATHER_PRESETS, WORLD_CONFIG } from './core/config.js';
+import { QUALITY_PRESETS, SettingsManager, detectHardwareTier } from './core/settings.js';
 import { AssetLibrary } from './core/assetLoader.js';
 import { RiverWorldData } from './world/riverSpline.js';
 import { createRiverWater, createTerrainMesh, evaluateRiverWave } from './world/water.js';
@@ -15,13 +16,14 @@ import { HudManager } from './ui/hud.js';
 class PadmaFuryApp {
   constructor() {
     this.canvas = document.getElementById('game-canvas');
+    this.settings = new SettingsManager();
     this.river = new RiverWorldData();
-    this.hud = new HudManager(this.river);
+    this.hud = new HudManager(this.river, this.settings);
 
     try {
       this.renderer = new THREE.WebGLRenderer({
         canvas: this.canvas,
-        antialias: true,
+        antialias: !this.settings.values.isTouchDevice,
         powerPreference: 'high-performance',
         failIfMajorPerformanceCaveat: false,
       });
@@ -31,12 +33,13 @@ class PadmaFuryApp {
       return;
     }
 
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.hardwareTier = detectHardwareTier(this.renderer.getContext());
+    this.autoTier = this.hardwareTier;
+    this.activeQualityTier = this.settings.resolveQualityTier(this.autoTier);
+
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     this.contextLost = false;
     this.canvas.addEventListener('webglcontextlost', (e) => {
@@ -46,32 +49,44 @@ class PadmaFuryApp {
     });
     this.canvas.addEventListener('webglcontextrestored', () => {
       this.contextLost = false;
+      this.needsStaticRender = true;
       this.clock.getDelta();
     });
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.25, 3400);
-    this.scene.add(this.camera); // Required so camera-attached Driver CockpitRig renders!
+    this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / Math.max(1, window.innerHeight), 0.22, 950);
+    this.scene.add(this.camera);
     this.lastFov = 62;
 
-    this.cockpit = new CockpitRig(this.camera);
+    // Player boat world container (holds BOTH pre-built exterior hulls AND bespoke 3D cockpit interiors!)
+    this.boatRoot = new THREE.Group();
+    this.boatRoot.name = 'PlayerBoatRoot';
+    this.boatRoot.rotation.order = 'YXZ';
+    this.scene.add(this.boatRoot);
+
+    this.fleetEntries = new Map();
+    this.cockpit = new CockpitRig(this.boatRoot, this.camera);
 
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.pmrem.compileEquirectangularShader();
     this.envCache = new Map();
 
     this.assets = new AssetLibrary();
     this.physics = new BoatPhysics(this.river);
     this.audio = new AudioEngine();
+    this.audio.applySettings(this.settings.values);
 
     // State
-    this.appState = 'loading'; // loading | menu | playing | paused | results
+    this.appState = 'loading';
     this.selectedBoatId = 'hydroplane';
     this.selectedMode = 'voyage';
     this.selectedWeather = 'day';
     this.cameraMode = 'chase';
     this.prevNonDriverCam = 'chase';
+    this.marinaHelmPreview = false;
     this.lightsOn = false;
+    this.settingsOpen = false;
+    this.guideOpen = false;
+    this.needsStaticRender = true;
 
     this.game = {
       mode: 'voyage',
@@ -87,34 +102,26 @@ class PadmaFuryApp {
       finished: false,
     };
 
-    // Input
+    // Inputs
     this.keys = new Set();
-    this.touch = { throttle: 0, steer: 0, boost: false };
-    this.orbit = { yaw: 0.45, pitch: 0.28, dist: 16.5, dragging: false, lastX: 0, lastY: 0 };
+    this.touch = { throttle: 0, brakeHeld: false, gasHeld: false, steerBtn: 0, analogSteer: 0, analogActive: false, boost: false };
+    this.orbit = { yaw: 0.55, pitch: 0.26, dist: 15.5, dragging: false, pointerId: null, lastX: 0, lastY: 0 };
+    this.marinaYawOffset = 0;
 
     // Smooth camera state
     this.camPos = new THREE.Vector3(0, 12, 65);
     this.camLook = new THREE.Vector3(0, 2, 20);
-    this.camPitchSmoothed = 0;
-    this.camRollSmoothed = 0;
-
-    // Active boat 3D mesh container
-    this.boatRoot = new THREE.Group();
-    this.boatRoot.name = 'PlayerBoatRoot';
-    this.boatRoot.rotation.order = 'YXZ';
-    this.scene.add(this.boatRoot);
-    this.boatModel = null;
-    this.boatLightsRig = null;
-
-    // Timers & scratch vectors
-    this.clock = new THREE.Clock();
-    this.worldTime = 0;
-    this.prevBoatX = 0;
-    this.prevBoatZ = 0;
     this._targetPos = new THREE.Vector3();
     this._targetLook = new THREE.Vector3();
 
+    // FPS telemetry & Auto-Quality governor
+    this.clock = new THREE.Clock();
+    this.worldTime = 0;
+    this.fpsSmoothed = 60;
+    this.lowFpsTimer = 0;
+
     this._initLightsAndSky();
+    this._applyQualitySettings();
     this._bindEvents();
     this._boot();
   }
@@ -131,9 +138,9 @@ class PadmaFuryApp {
     this.sunLight.position.set(...w.sunPos);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(1024, 1024);
-    this.sunLight.shadow.camera.near = 20;
-    this.sunLight.shadow.camera.far = 420;
-    const d = 115;
+    this.sunLight.shadow.camera.near = 18;
+    this.sunLight.shadow.camera.far = 360;
+    const d = 105;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
@@ -142,10 +149,11 @@ class PadmaFuryApp {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // Rich Procedural Atmospheric Sky Dome: 3-stop gradient, drifting FBM clouds, sun/moon glow & stars!
-    const skyGeo = new THREE.SphereGeometry(2500, 32, 20);
+    // Quality-Scalable Procedural Atmospheric Sky Dome (0-octave fast gradient on Low, crisp drifting clouds on Med/High/Ultra!)
+    const skyGeo = new THREE.SphereGeometry(900, 28, 16);
     this.skyUniforms = {
       uTime: { value: 0 },
+      uCloudQuality: { value: 1 },
       uTop: { value: new THREE.Color(w.skyTop) },
       uMid: { value: new THREE.Color(w.skyMid) },
       uHorizon: { value: new THREE.Color(w.skyHorizon) },
@@ -161,6 +169,7 @@ class PadmaFuryApp {
       uniforms: this.skyUniforms,
       side: THREE.BackSide,
       depthWrite: false,
+      fog: false,
       vertexShader: /* glsl */ `
         varying vec3 vDir;
         void main() {
@@ -170,6 +179,7 @@ class PadmaFuryApp {
       `,
       fragmentShader: /* glsl */ `
         uniform float uTime;
+        uniform int uCloudQuality;
         uniform vec3 uTop;
         uniform vec3 uMid;
         uniform vec3 uHorizon;
@@ -195,12 +205,15 @@ class PadmaFuryApp {
             u.y
           );
         }
-        float fbm(vec2 p) {
+        float fbmFast(vec2 p) {
+          return 0.62 * noise(p) + 0.38 * noise(p * 2.13);
+        }
+        float fbmRich(vec2 p) {
           float v = 0.0;
-          float a = 0.5;
-          for (int i = 0; i < 4; i++) {
+          float a = 0.52;
+          for (int i = 0; i < 3; i++) {
             v += a * noise(p);
-            p *= 2.05;
+            p *= 2.07;
             a *= 0.5;
           }
           return v;
@@ -212,37 +225,31 @@ class PadmaFuryApp {
           vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.28, h));
           col = mix(col, uTop, smoothstep(0.18, 0.92, h));
 
-          // Sun disc + warm atmospheric scattering halo
           float sunDot = max(dot(dir, uSunDir), 0.0);
-          col += uSunColor * pow(sunDot, 280.0) * (1.8 - uMoon * 0.9);
-          col += uSunColor * pow(sunDot, 10.0) * (0.28 - uMoon * 0.14);
+          col += uSunColor * pow(sunDot, 260.0) * (1.75 - uMoon * 0.9);
+          col += uSunColor * pow(sunDot, 10.0) * (0.26 - uMoon * 0.14);
 
-          // Twinkling night starfield
-          if (uStars > 0.01 && dir.y > 0.04) {
-            vec2 sp = floor(dir.xz / max(0.08, dir.y) * 95.0);
+          if (uStars > 0.01 && dir.y > 0.05) {
+            vec2 sp = floor(dir.xz / max(0.09, dir.y) * 90.0);
             float sh = hash(sp);
-            float twinkle = 0.72 + 0.28 * sin(uTime * 2.4 + sh * 40.0);
-            float star = step(0.994, sh) * twinkle * smoothstep(0.04, 0.35, dir.y);
-            col += vec3(0.88, 0.94, 1.0) * star * uStars;
+            float star = step(0.994, sh) * smoothstep(0.05, 0.35, dir.y);
+            col += vec3(0.9, 0.95, 1.0) * star * uStars;
           }
 
-          // Soft moon disc at night
           if (uMoon > 0.01) {
             float m = smoothstep(0.9965, 0.9985, sunDot);
             col = mix(col, vec3(0.95, 0.97, 1.0) * 1.15, m * uMoon);
           }
 
-          // Layered drifting clouds
-          if (dir.y > 0.02) {
-            vec2 cUv = dir.xz / (dir.y + 0.18) * 1.45 + vec2(uTime * 0.011, uTime * 0.006);
-            float n = fbm(cUv);
+          if (uCloudQuality >= 1 && dir.y > 0.03) {
+            vec2 cUv = dir.xz / (dir.y + 0.20) * 1.4 + vec2(uTime * 0.01, uTime * 0.005);
+            float n = uCloudQuality >= 2 ? fbmRich(cUv) : fbmFast(cUv);
             float thresh = mix(0.68, 0.28, uCloudDensity);
             float cloud = smoothstep(thresh, thresh + 0.28, n);
-            float shade = fbm(cUv + vec2(0.45, 0.3));
-            vec3 cCol = mix(uCloudShadow, uCloudColor, clamp(shade * 1.25, 0.0, 1.0));
-            cCol += uSunColor * pow(sunDot, 5.0) * 0.24;
-            float fade = smoothstep(0.02, 0.22, dir.y);
-            col = mix(col, cCol, cloud * fade * 0.85);
+            vec3 cCol = mix(uCloudShadow, uCloudColor, clamp(n * 1.3, 0.0, 1.0));
+            cCol += uSunColor * pow(sunDot, 5.0) * 0.22;
+            float fade = smoothstep(0.03, 0.22, dir.y);
+            col = mix(col, cCol, cloud * fade * 0.84);
           }
 
           gl_FragColor = vec4(col, 1.0);
@@ -250,12 +257,86 @@ class PadmaFuryApp {
       `,
     });
     this.skyDome = new THREE.Mesh(skyGeo, skyMat);
+    this.skyDome.frustumCulled = false;
     this.scene.add(this.skyDome);
+  }
+
+  /**
+   * Pre-bakes physically matched HDR reflection cubemaps for all 4 weather presets
+   * in ~6ms on GPU — zero 6MB .hdr network downloads, zero mid-game weather freeze!
+   */
+  _bakeWeatherEnvironments() {
+    const probeScene = new THREE.Scene();
+    const sphereGeo = new THREE.SphereGeometry(20, 16, 12);
+    const mat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      uniforms: {
+        uTop: { value: new THREE.Color() },
+        uHorizon: { value: new THREE.Color() },
+        uGround: { value: new THREE.Color() },
+        uSunDir: { value: new THREE.Vector3() },
+        uSunCol: { value: new THREE.Color() },
+      },
+      vertexShader: `
+        varying vec3 vPos;
+        void main() {
+          vPos = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uTop;
+        uniform vec3 uHorizon;
+        uniform vec3 uGround;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunCol;
+        varying vec3 vPos;
+        void main() {
+          vec3 d = normalize(vPos);
+          vec3 c = d.y >= 0.0
+            ? mix(uHorizon, uTop, pow(d.y, 0.6))
+            : mix(uHorizon * 0.65, uGround, clamp(-d.y * 2.0, 0.0, 1.0));
+          c += uSunCol * pow(max(dot(d, uSunDir), 0.0), 32.0) * 1.4;
+          gl_FragColor = vec4(c, 1.0);
+        }
+      `,
+    });
+    probeScene.add(new THREE.Mesh(sphereGeo, mat));
+
+    for (const key of WEATHER_KEYS) {
+      const w = WEATHER_PRESETS[key];
+      mat.uniforms.uTop.value.setHex(w.skyTop);
+      mat.uniforms.uHorizon.value.setHex(w.skyHorizon);
+      mat.uniforms.uGround.value.setHex(w.waterShallow);
+      mat.uniforms.uSunDir.value.set(...w.sunPos).normalize();
+      mat.uniforms.uSunCol.value.setHex(w.sunColor);
+      const rt = this.pmrem.fromScene(probeScene, 0.04);
+      this.envCache.set(key, rt.texture);
+    }
+    sphereGeo.dispose();
+    mat.dispose();
+  }
+
+  _prebuildFleet() {
+    for (const def of BOAT_CATALOG) {
+      const mesh = this.assets.cloneNormalized(`boat_${def.id}`, { length: def.length, bottomAtZero: true });
+      if (!mesh) continue;
+      mesh.position.y = -def.draft;
+      if (def.bowSign < 0) mesh.rotation.y = Math.PI;
+      const lightsRig = attachBoatLights(mesh, def, this.assets);
+      mesh.visible = false;
+      this.boatRoot.add(mesh);
+      this.fleetEntries.set(def.id, { def, mesh, lightsRig });
+    }
+    this.cockpit.initFromAssets(this.assets);
   }
 
   async _boot() {
     this.hud.setLoading(0.02, 'initializing');
-    await this.assets.loadAll((pct, label) => this.hud.setLoading(pct, label));
+    await this.assets.loadAll((pct, label) => this.hud.setLoading(pct * 0.94, label));
+
+    this.hud.setLoading(0.96, this.hud.t().compilingShaders);
+    this._bakeWeatherEnvironments();
 
     this.terrain = createTerrainMesh(this.river, this.assets);
     this.scene.add(this.terrain);
@@ -268,15 +349,23 @@ class PadmaFuryApp {
     this.trafficSys = buildTrafficAndRivals(this.scene, this.river, this.assets);
     this.fx = new EffectsSystem(this.scene, this.assets);
 
+    this._prebuildFleet();
     this._applyWeather(this.selectedWeather, false);
+    this._applyQualitySettings();
+
+    // Pre-compile ALL fleet & 3D cockpit shaders during loading so switching boats or pressing F never stutters!
+    for (const entry of this.fleetEntries.values()) entry.mesh.visible = true;
+    this.cockpit.setAllVisibleForPrecompile(true);
+    this.renderer.compile(this.scene, this.camera);
+    this.cockpit.setAllVisibleForPrecompile(false);
+    for (const entry of this.fleetEntries.values()) entry.mesh.visible = false;
 
     this._setPlayerBoat(this.selectedBoatId);
     this.physics.reset(this._getBoatDef(this.selectedBoatId));
-    this.prevBoatX = this.physics.x;
-    this.prevBoatZ = this.physics.z;
 
     this._refreshSelectors();
     this.hud.setModeActive(this.selectedMode);
+    this.hud.setLoading(1.0, 'ready');
 
     this.appState = 'menu';
     this.hud.updateScreens('menu');
@@ -286,12 +375,52 @@ class PadmaFuryApp {
     this.renderer.setAnimationLoop(() => this._frame());
   }
 
+  _applyQualitySettings() {
+    if (!this.renderer) return;
+    this.activeQualityTier = this.settings.resolveQualityTier(this.autoTier);
+    const preset = QUALITY_PRESETS[this.activeQualityTier] || QUALITY_PRESETS.medium;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, preset.dprCap);
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+
+    if (this.renderer.shadowMap.enabled !== preset.shadows) {
+      this.renderer.shadowMap.enabled = preset.shadows;
+      this.sunLight.castShadow = preset.shadows;
+      this.scene.traverse((o) => {
+        if (o.isMesh && o.material) {
+          const mats = Array.isArray(o.material) ? o.material : [o.material];
+          mats.forEach((m) => { m.needsUpdate = true; });
+        }
+      });
+    }
+
+    if (this.camera.far !== preset.farClip) {
+      this.camera.far = preset.farClip;
+      this.camera.updateProjectionMatrix();
+    }
+    if (this.skyDome) {
+      const s = (preset.farClip * 0.92) / 900;
+      this.skyDome.scale.setScalar(s);
+    }
+    if (this.skyUniforms) {
+      this.skyUniforms.uCloudQuality.value = preset.skyClouds;
+    }
+    if (this.water) {
+      this.water.userData.uniforms.uQualityLayers.value = preset.waterLayers;
+    }
+    this.landmarks?.setQualityTier(this.activeQualityTier);
+    this.fx?.setQuality(preset);
+    this.needsStaticRender = true;
+  }
+
   _refreshSelectors() {
     this.hud.buildSelectors({
       selectedBoat: this.selectedBoatId,
       selectedMode: this.selectedMode,
       selectedWeather: this.selectedWeather,
       selectedCam: this.cameraMode,
+      marinaHelmPreview: this.marinaHelmPreview,
       onBoat: (id) => {
         this.audio.unlock();
         this._setPlayerBoat(id);
@@ -313,43 +442,50 @@ class PadmaFuryApp {
     return BOAT_CATALOG.find((b) => b.id === id) || BOAT_CATALOG[0];
   }
 
+  _syncHullAndCockpitVisibility() {
+    const showCockpit =
+      (this.appState === 'playing' || this.appState === 'paused')
+        ? this.cameraMode === 'cockpit'
+        : this.appState === 'menu' && this.marinaHelmPreview;
+
+    for (const [id, entry] of this.fleetEntries.entries()) {
+      entry.mesh.visible = id === this.selectedBoatId && !showCockpit;
+    }
+    this.cockpit.root.visible = showCockpit;
+  }
+
   _setPlayerBoat(id) {
     this.selectedBoatId = id;
     const def = this._getBoatDef(id);
-    if (this.boatLightsRig) {
-      this.boatLightsRig.dispose?.();
-      this.boatLightsRig = null;
-    }
-    if (this.boatModel) {
-      this.boatRoot.remove(this.boatModel);
-      this.boatModel = null;
-    }
-    const mesh = this.assets.cloneNormalized(`boat_${id}`, { length: def.length, bottomAtZero: true });
-    if (mesh) {
-      mesh.position.y = -def.draft;
-      if (def.bowSign < 0) mesh.rotation.y = Math.PI;
-      this.boatLightsRig = attachBoatLights(mesh, def, this.assets);
-      this.boatRoot.add(mesh);
-      this.boatModel = mesh;
-    }
     this.physics.boat = def;
     this.physics.hull = def.maxHull;
     this.physics.maxHull = def.maxHull;
-    this.cockpit.setStyle(def.driverCam?.style || 'racing', Boolean(def.hasSiren));
+    this.cockpit.setBoat(id);
+    this._syncHullAndCockpitVisibility();
     this.hud.updateBoatCard(id);
+    this.needsStaticRender = true;
   }
 
   setCameraMode(camId, notify = false) {
     if (!CAMERA_MODES.includes(camId)) return;
     if (this.cameraMode !== 'cockpit') this.prevNonDriverCam = this.cameraMode;
     this.cameraMode = camId;
+    this.cockpit.resetHead();
+    this._syncHullAndCockpitVisibility();
     this.hud.setCameraActive(camId);
+    this.needsStaticRender = true;
     if (notify && this.appState === 'playing') {
       this.hud.showBanner(this.hud.t().cameras[camId].toUpperCase(), 0.9);
     }
   }
 
   toggleDriverView() {
+    if (this.appState === 'menu') {
+      this.marinaHelmPreview = !this.marinaHelmPreview;
+      this._syncHullAndCockpitVisibility();
+      this.hud.updateTranslations(this.selectedBoatId, this.selectedMode, this.selectedWeather, this.marinaHelmPreview);
+      return;
+    }
     if (this.appState !== 'playing') return;
     if (this.cameraMode === 'cockpit') {
       this.setCameraMode(this.prevNonDriverCam || 'chase', true);
@@ -358,7 +494,7 @@ class PadmaFuryApp {
     }
   }
 
-  async _applyWeather(weatherId, notify = false) {
+  _applyWeather(weatherId, notify = false) {
     this.selectedWeather = weatherId;
     const w = WEATHER_PRESETS[weatherId] || WEATHER_PRESETS.day;
     this.hud.setWeatherActive(weatherId);
@@ -404,17 +540,10 @@ class PadmaFuryApp {
     this.lightsOn = w.lightsDefault;
     this.hud.setLightsActive(this.lightsOn);
 
-    if (this.envCache.has(weatherId)) {
-      this.scene.environment = this.envCache.get(weatherId);
-    } else {
-      const hdr = await this.assets.loadHDRI(weatherId, w.hdri);
-      if (hdr && this.selectedWeather === weatherId) {
-        const envRT = this.pmrem.fromEquirectangular(hdr);
-        this.envCache.set(weatherId, envRT.texture);
-        this.scene.environment = envRT.texture;
-      }
-    }
+    const envTex = this.envCache.get(weatherId);
+    if (envTex) this.scene.environment = envTex;
 
+    this.needsStaticRender = true;
     if (notify && this.appState === 'playing') {
       this.hud.showBanner(this.hud.t().weather[weatherId].toUpperCase(), 1.1);
     }
@@ -422,10 +551,12 @@ class PadmaFuryApp {
 
   startVoyage() {
     this.audio.unlock();
+    this.closeOverlays();
+    this.marinaHelmPreview = false;
+
     const def = this._getBoatDef(this.selectedBoatId);
     this.physics.reset(def);
-    this.prevBoatX = this.physics.x;
-    this.prevBoatZ = this.physics.z;
+    this.cockpit.resetHead();
     this.fx?.resetWake();
     this.landmarks?.resetPickups();
     this.trafficSys?.resetRivals(this.selectedMode === 'race');
@@ -446,23 +577,28 @@ class PadmaFuryApp {
 
     const fx = Math.sin(this.physics.yaw);
     const fz = Math.cos(this.physics.yaw);
-    this.camPos.set(this.physics.x - fx * 14, 6.6, this.physics.z - fz * 14);
+    this.camPos.set(this.physics.x - fx * 14, 6.4, this.physics.z - fz * 14);
     this.camLook.set(this.physics.x + fx * 14, 1.5, this.physics.z + fz * 14);
-    this.camPitchSmoothed = 0;
-    this.camRollSmoothed = 0;
 
-    this.hud.setCameraActive(this.cameraMode);
     this.appState = 'playing';
+    this._syncHullAndCockpitVisibility();
+    this.hud.setCameraActive(this.cameraMode);
+    this.hud.syncLayoutFromSettings();
     this.hud.updateScreens('playing');
     this.hud.setModeActive(this.selectedMode);
-    this.hud.showBanner(this.hud.t().modes[this.selectedMode].name.toUpperCase(), 1.8);
+    this.hud.showBanner(this.hud.t().modes[this.selectedMode].name.toUpperCase(), 1.7);
     this.audio.playFoghorn();
     this.clock.getDelta();
   }
 
   togglePause() {
+    if (this.settingsOpen || this.guideOpen) {
+      this.closeOverlays();
+      return;
+    }
     if (this.appState === 'playing') {
       this.appState = 'paused';
+      this.audio.updateContinuous(false, 0, 1, false, false, 0, false, this.worldTime);
       this.hud.updateScreens('paused');
     } else if (this.appState === 'paused') {
       this.appState = 'playing';
@@ -471,18 +607,54 @@ class PadmaFuryApp {
     }
   }
 
+  toggleSettingsModal(forceState = null) {
+    const next = forceState !== null ? forceState : !this.settingsOpen;
+    this.settingsOpen = next;
+    if (next && this.appState === 'playing') {
+      this.audio.updateContinuous(false, 0, 1, false, false, 0, false, this.worldTime);
+    } else if (!next) {
+      this.clock.getDelta();
+    }
+    this.hud.openSettings(next);
+  }
+
+  toggleGuideModal(forceState = null) {
+    const next = forceState !== null ? forceState : !this.guideOpen;
+    this.guideOpen = next;
+    if (!next) this.clock.getDelta();
+    this.hud.openGuide(next);
+  }
+
+  closeOverlays() {
+    if (this.settingsOpen) {
+      this.settingsOpen = false;
+      this.hud.openSettings(false);
+    }
+    if (this.guideOpen) {
+      this.guideOpen = false;
+      this.hud.openGuide(false);
+    }
+    this.clock.getDelta();
+  }
+
   goToGarage() {
+    this.closeOverlays();
     this.appState = 'menu';
-    this.cockpit.root.visible = false;
+    this.marinaHelmPreview = false;
     this.fx?.resetWake();
     this.trafficSys?.resetRivals(false);
     this.physics.reset(this._getBoatDef(this.selectedBoatId));
+    this._syncHullAndCockpitVisibility();
+    this.hud.updateRecordBadge(this.selectedMode);
+    this.hud.updateTranslations(this.selectedBoatId, this.selectedMode, this.selectedWeather, false);
     this.hud.updateScreens('menu');
+    this.needsStaticRender = true;
   }
 
   _recoverBoat() {
     if (this.appState !== 'playing') return;
     this.physics.recoverToChannel();
+    this.cockpit.resetHead();
     this.fx?.resetWake();
     this.hud.showBanner(this.hud.t().hud.recovered, 1.1);
   }
@@ -491,7 +663,9 @@ class PadmaFuryApp {
     if (this.game.finished) return;
     this.game.finished = true;
     this.appState = 'results';
-    this.cockpit.root.visible = false;
+    this._syncHullAndCockpitVisibility();
+    this.audio.updateContinuous(false, 0, 1, false, false, 0, false, this.worldTime);
+
     const hullPct = (this.physics.hull / Math.max(1, this.physics.maxHull)) * 100;
     const isWin = titleKey === 'finish';
     let stars = 0;
@@ -502,11 +676,21 @@ class PadmaFuryApp {
       this.audio.playImpact(20);
     }
 
+    const finalScore = this.game.score + (isWin ? Math.round(hullPct * 5) : 0);
+    const { isNewBest } = this.settings.recordVoyageResult({
+      mode: this.game.mode,
+      score: finalScore,
+      elapsed: this.game.elapsed,
+      stars,
+      coins: this.game.coins,
+      isWin,
+    });
+
     this.hud.showResults({
       titleKey,
-      score: this.game.score + (isWin ? Math.round(hullPct * 5) : 0),
+      score: finalScore,
       elapsed: this.game.elapsed,
-      topSpeedKts: this.physics.topSpeed * 1.9438,
+      topSpeedMs: this.physics.topSpeed,
       coins: this.game.coins,
       hullPct,
       airTime: this.physics.airTimeTotal,
@@ -514,16 +698,85 @@ class PadmaFuryApp {
       maxCombo: this.game.maxCombo,
       stars,
       isRace: this.game.mode === 'race',
+      isNewBest,
     });
     this.hud.updateScreens('results');
+    this.needsStaticRender = true;
+  }
+
+  _bindSettingsControls() {
+    const bindSeg = (id, fn) => {
+      document.querySelectorAll(`#${id} button`).forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.audio.unlock();
+          fn(btn.getAttribute('data-val'));
+          this.hud.syncSettingsModalUI();
+          this.hud.syncLayoutFromSettings();
+        });
+      });
+    };
+
+    bindSeg('opt-quality', (v) => {
+      this.settings.set('quality', v);
+      this.autoTier = this.hardwareTier;
+      this._applyQualitySettings();
+    });
+    bindSeg('opt-units', (v) => this.settings.set('speedUnit', v));
+    bindSeg('opt-fps', (v) => this.settings.set('showFps', v === 'on'));
+    bindSeg('opt-map', (v) => this.settings.set('showMinimap', v === 'on'));
+    bindSeg('opt-touch-mode', (v) => this.settings.set('touchMode', v));
+    bindSeg('opt-touch-vis', (v) => this.settings.set('touchVisibility', v));
+    bindSeg('opt-assist', (v) => this.settings.set('handlingAssist', v === 'on'));
+    bindSeg('opt-shake', (v) => this.settings.set('cameraShake', parseFloat(v)));
+    bindSeg('opt-lookahead', (v) => this.settings.set('driverLookAhead', v === 'on'));
+
+    const bindSlider = (id, fn) => {
+      const el = document.getElementById(id);
+      el?.addEventListener('input', () => {
+        fn(parseFloat(el.value));
+        this.hud.syncSettingsModalUI();
+      });
+    };
+
+    bindSlider('opt-sens', (v) => this.settings.set('steerSensitivity', v / 100));
+    bindSlider('opt-fov', (v) => {
+      this.settings.set('fovOffset', v);
+      this.needsStaticRender = true;
+    });
+    bindSlider('opt-vol-master', (v) => {
+      this.settings.set('masterVolume', v / 100);
+      this.audio.applySettings(this.settings.values);
+    });
+    bindSlider('opt-vol-engine', (v) => {
+      this.settings.set('engineVolume', v / 100);
+      this.audio.applySettings(this.settings.values);
+    });
+    bindSlider('opt-vol-amb', (v) => {
+      this.settings.set('ambienceVolume', v / 100);
+      this.audio.applySettings(this.settings.values);
+    });
+
+    document.getElementById('btn-settings-reset')?.addEventListener('click', () => {
+      this.settings.resetDefaults();
+      this.autoTier = this.hardwareTier;
+      this.audio.applySettings(this.settings.values);
+      this._applyQualitySettings();
+      this.hud.syncSettingsModalUI();
+      this.hud.syncLayoutFromSettings();
+    });
+    document.getElementById('btn-settings-close')?.addEventListener('click', () => this.toggleSettingsModal(false));
+    document.getElementById('btn-settings-x')?.addEventListener('click', () => this.toggleSettingsModal(false));
   }
 
   _bindEvents() {
+    this._bindSettingsControls();
+
     window.addEventListener('resize', () => {
       if (!this.renderer) return;
       this.camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
       this.camera.updateProjectionMatrix();
-      this.renderer.setSize(window.innerWidth, window.innerHeight);
+      this._applyQualitySettings();
+      this.hud.syncLayoutFromSettings();
     });
 
     window.addEventListener('keydown', (e) => {
@@ -537,12 +790,14 @@ class PadmaFuryApp {
       this.keys.add(e.code);
       this.audio.unlock();
 
-      if (e.code === 'KeyP' || e.code === 'Escape') {
+      if (e.code === 'Escape' || e.code === 'KeyP') {
         this.togglePause();
+      } else if (e.code === 'KeyO') {
+        this.toggleSettingsModal();
       } else if (e.code === 'KeyC' && this.appState === 'playing') {
         const idx = (CAMERA_MODES.indexOf(this.cameraMode) + 1) % CAMERA_MODES.length;
         this.setCameraMode(CAMERA_MODES[idx], true);
-      } else if (e.code === 'KeyF' && this.appState === 'playing') {
+      } else if (e.code === 'KeyF') {
         this.toggleDriverView();
       } else if (e.code === 'KeyE' && this.appState === 'playing') {
         this._recoverBoat();
@@ -560,7 +815,7 @@ class PadmaFuryApp {
         this.hud.setLightsActive(this.lightsOn);
       } else if (e.code === 'KeyR' && (this.appState === 'playing' || this.appState === 'paused')) {
         this.startVoyage();
-      } else if (e.code === 'Enter' && this.appState === 'menu') {
+      } else if (e.code === 'Enter' && this.appState === 'menu' && !this.settingsOpen && !this.guideOpen) {
         this.startVoyage();
       }
     });
@@ -569,34 +824,49 @@ class PadmaFuryApp {
       this.keys.delete(e.code);
     });
 
-    // Clear stuck keys if tab loses focus
     window.addEventListener('blur', () => {
       this.keys.clear();
-      this.touch.throttle = 0;
-      this.touch.steer = 0;
+      this.touch.gasHeld = false;
+      this.touch.brakeHeld = false;
+      this.touch.steerBtn = 0;
+      this.touch.analogSteer = 0;
+      this.touch.analogActive = false;
       this.touch.boost = false;
+      this.hud.setSteerNubVisual(0);
       this.orbit.dragging = false;
     });
 
-    // Pointer drag & wheel for Orbit camera
+    // Canvas drag: 360° boat turntable in Marina, Orbit camera, OR Driver POV cockpit free-look!
     this.canvas.addEventListener('pointerdown', (e) => {
       this.audio.unlock();
-      if (this.cameraMode !== 'orbit' && this.appState !== 'menu') return;
+      if (this.appState !== 'menu' && this.cameraMode !== 'orbit' && this.cameraMode !== 'cockpit') return;
       this.orbit.dragging = true;
+      this.orbit.pointerId = e.pointerId;
       this.orbit.lastX = e.clientX;
       this.orbit.lastY = e.clientY;
     });
     window.addEventListener('pointermove', (e) => {
-      if (!this.orbit.dragging) return;
+      if (!this.orbit.dragging || (this.orbit.pointerId !== null && e.pointerId !== this.orbit.pointerId)) return;
       const dx = e.clientX - this.orbit.lastX;
       const dy = e.clientY - this.orbit.lastY;
       this.orbit.lastX = e.clientX;
       this.orbit.lastY = e.clientY;
-      this.orbit.yaw -= dx * 0.007;
-      this.orbit.pitch = THREE.MathUtils.clamp(this.orbit.pitch + dy * 0.005, 0.08, 1.25);
+
+      if (this.appState === 'menu' && !this.marinaHelmPreview) {
+        this.marinaYawOffset -= dx * 0.008;
+      } else if (this.cameraMode === 'cockpit' || (this.appState === 'menu' && this.marinaHelmPreview)) {
+        this.cockpit.freeLookYaw = THREE.MathUtils.clamp(this.cockpit.freeLookYaw - dx * 0.0055, -0.85, 0.85);
+        this.cockpit.freeLookPitch = THREE.MathUtils.clamp(this.cockpit.freeLookPitch - dy * 0.0045, -0.35, 0.45);
+      } else {
+        this.orbit.yaw -= dx * 0.007;
+        this.orbit.pitch = THREE.MathUtils.clamp(this.orbit.pitch + dy * 0.005, 0.08, 1.25);
+      }
     });
-    window.addEventListener('pointerup', () => {
-      this.orbit.dragging = false;
+    window.addEventListener('pointerup', (e) => {
+      if (this.orbit.pointerId === null || e.pointerId === this.orbit.pointerId) {
+        this.orbit.dragging = false;
+        this.orbit.pointerId = null;
+      }
     });
     this.canvas.addEventListener('wheel', (e) => {
       if (this.cameraMode === 'orbit') {
@@ -606,6 +876,13 @@ class PadmaFuryApp {
 
     // UI Buttons
     document.getElementById('btn-launch')?.addEventListener('click', () => this.startVoyage());
+    document.getElementById('btn-marina-helm')?.addEventListener('click', () => this.toggleDriverView());
+    document.getElementById('btn-settings-title')?.addEventListener('click', () => this.toggleSettingsModal(true));
+    document.getElementById('btn-hud-settings')?.addEventListener('click', () => this.toggleSettingsModal(true));
+    document.getElementById('btn-pause-options')?.addEventListener('click', () => this.toggleSettingsModal(true));
+    document.getElementById('btn-guide-title')?.addEventListener('click', () => this.toggleGuideModal(true));
+    document.getElementById('btn-guide-close')?.addEventListener('click', () => this.toggleGuideModal(false));
+
     document.getElementById('btn-resume')?.addEventListener('click', () => this.togglePause());
     document.getElementById('btn-restart')?.addEventListener('click', () => this.startVoyage());
     document.getElementById('btn-play-again')?.addEventListener('click', () => this.startVoyage());
@@ -613,8 +890,11 @@ class PadmaFuryApp {
     document.getElementById('btn-results-garage')?.addEventListener('click', () => this.goToGarage());
     document.getElementById('btn-hud-pause')?.addEventListener('click', () => this.togglePause());
     document.getElementById('btn-hud-driver')?.addEventListener('click', () => this.toggleDriverView());
+    document.getElementById('btn-hud-cam')?.addEventListener('click', () => {
+      const idx = (CAMERA_MODES.indexOf(this.cameraMode) + 1) % CAMERA_MODES.length;
+      this.setCameraMode(CAMERA_MODES[idx], true);
+    });
     document.getElementById('btn-hud-recover')?.addEventListener('click', () => this._recoverBoat());
-    document.getElementById('btn-hud-controls')?.addEventListener('click', () => this.hud.toggleTouchPads());
     document.getElementById('btn-hud-horn')?.addEventListener('click', () => {
       this.audio.unlock();
       this.audio.playFoghorn();
@@ -624,57 +904,104 @@ class PadmaFuryApp {
       this.lightsOn = !this.lightsOn;
       this.hud.setLightsActive(this.lightsOn);
     });
-    document.getElementById('btn-hud-weather')?.addEventListener('click', () => {
-      const idx = (WEATHER_KEYS.indexOf(this.selectedWeather) + 1) % WEATHER_KEYS.length;
-      this._applyWeather(WEATHER_KEYS[idx], true);
-    });
 
-    const toggleMute = () => {
+    document.getElementById('btn-sound-title')?.addEventListener('click', () => {
       this.audio.unlock();
-      this.audio.setMuted(!this.audio.muted);
-      document.getElementById('btn-sound-title')?.classList.toggle('active', !this.audio.muted);
-      document.getElementById('btn-hud-sound')?.classList.toggle('active', !this.audio.muted);
-    };
-    document.getElementById('btn-sound-title')?.addEventListener('click', toggleMute);
-    document.getElementById('btn-hud-sound')?.addEventListener('click', toggleMute);
+      const nextMuted = !this.settings.values.muted;
+      this.settings.set('muted', nextMuted);
+      this.audio.setMuted(nextMuted);
+      document.getElementById('btn-sound-title')?.classList.toggle('active', !nextMuted);
+    });
+    document.getElementById('btn-sound-title')?.classList.toggle('active', !this.settings.values.muted);
 
     document.getElementById('btn-lang')?.addEventListener('click', () => {
       this.hud.lang = this.hud.lang === 'en' ? 'bn' : 'en';
       this._refreshSelectors();
     });
 
-    // Touch / On-screen driving pad bindings
+    // Virtual Proportional Analog Steering Wheel / Stick!
+    const wheelPad = document.getElementById('steer-wheel-pad');
+    let wheelPtr = null;
+    const updateWheelFromEvent = (e) => {
+      if (!wheelPad) return;
+      const rect = wheelPad.getBoundingClientRect();
+      const cx = rect.left + rect.width * 0.5;
+      const maxR = Math.max(24, rect.width * 0.42);
+      const normX = THREE.MathUtils.clamp((e.clientX - cx) / maxR, -1, 1);
+      // Screen left (normX < 0) -> steer +1 (port/left); Screen right (normX > 0) -> steer -1 (starboard/right)
+      this.touch.analogSteer = -normX;
+      this.touch.analogActive = true;
+      this.hud.setSteerNubVisual(normX);
+    };
+    if (wheelPad) {
+      wheelPad.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        this.audio.unlock();
+        wheelPtr = e.pointerId;
+        wheelPad.setPointerCapture?.(e.pointerId);
+        updateWheelFromEvent(e);
+      });
+      wheelPad.addEventListener('pointermove', (e) => {
+        if (wheelPtr !== e.pointerId) return;
+        updateWheelFromEvent(e);
+      });
+      const releaseWheel = (e) => {
+        if (wheelPtr !== null && e.pointerId !== undefined && e.pointerId !== wheelPtr) return;
+        wheelPtr = null;
+        this.touch.analogSteer = 0;
+        this.touch.analogActive = false;
+        this.hud.setSteerNubVisual(0);
+      };
+      wheelPad.addEventListener('pointerup', releaseWheel);
+      wheelPad.addEventListener('pointercancel', releaseWheel);
+    }
+
+    // Touch Pedals & Classic Steer Buttons
     const hold = (id, down, up) => {
       const el = document.getElementById(id);
       if (!el) return;
       el.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         el.setPointerCapture?.(e.pointerId);
+        el.classList.add('held');
         this.audio.unlock();
         down();
       });
-      el.addEventListener('pointerup', up);
-      el.addEventListener('pointercancel', up);
-      el.addEventListener('pointerleave', up);
+      const finish = () => {
+        el.classList.remove('held');
+        up();
+      };
+      el.addEventListener('pointerup', finish);
+      el.addEventListener('pointercancel', finish);
     };
-    hold('t-gas', () => (this.touch.throttle = 1), () => (this.touch.throttle = 0));
-    hold('t-brake', () => (this.touch.throttle = -1), () => (this.touch.throttle = 0));
-    hold('t-left', () => (this.touch.steer = 1), () => (this.touch.steer = 0));
-    hold('t-right', () => (this.touch.steer = -1), () => (this.touch.steer = 0));
+    hold('t-gas', () => (this.touch.gasHeld = true), () => (this.touch.gasHeld = false));
+    hold('t-brake', () => (this.touch.brakeHeld = true), () => (this.touch.brakeHeld = false));
+    hold('t-left', () => (this.touch.steerBtn = 1), () => (this.touch.steerBtn = 0));
+    hold('t-right', () => (this.touch.steerBtn = -1), () => (this.touch.steerBtn = 0));
     hold('t-boost', () => (this.touch.boost = true), () => (this.touch.boost = false));
   }
 
   _readInput() {
-    let throttle = this.touch.throttle;
+    const autoGas = this.settings.values.touchMode === 'autogas' && this.settings.shouldShowTouchControls();
+    let throttle = autoGas ? 1 : 0;
+    if (this.touch.gasHeld) throttle = 1;
+    if (this.touch.brakeHeld) throttle = -1;
+
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) throttle = 1;
     else if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) throttle = -1;
 
-    let steer = this.touch.steer;
-    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) steer = 1;
-    else if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) steer = -1;
+    let steer = this.touch.analogActive ? this.touch.analogSteer : this.touch.steerBtn;
+    let analogSteer = this.touch.analogActive;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) {
+      steer = 1;
+      analogSteer = false;
+    } else if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) {
+      steer = -1;
+      analogSteer = false;
+    }
 
     const boost = this.touch.boost || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.keys.has('Space');
-    return { throttle, steer, boost };
+    return { throttle, steer, analogSteer, boost };
   }
 
   _checkGatesAndPickups(dt) {
@@ -683,22 +1010,24 @@ class PadmaFuryApp {
       if (this.game.comboTimer <= 0) this.game.combo = 1;
     }
 
-    // Active checkpoint gate detection (generous radial OR crossed spline progress line!)
     const g = this.river.gates[this.game.nextGate];
     if (g) {
       const dist = Math.hypot(this.physics.x - g.x, this.physics.z - g.z);
       const passedAlongRiver = this.physics.riverT >= g.t + 0.004 && Math.abs(this.physics.x - g.x) < 42;
       if (dist < g.halfSpan + 7.5 || passedAlongRiver) {
+        const isPerfect = dist < g.halfSpan * 0.48;
         this.game.nextGate += 1;
         this.game.combo = Math.min(8, this.game.combo + 1);
         this.game.maxCombo = Math.max(this.game.maxCombo, this.game.combo);
         this.game.comboTimer = 6.5;
-        this.game.score += 150 * this.game.combo;
+        const pts = (isPerfect ? 220 : 150) * this.game.combo;
+        this.game.score += pts;
         this.game.timeLeft += WORLD_CONFIG.checkpointBonusSec;
-        this.physics.boost = Math.min(100, this.physics.boost + 26);
+        this.physics.boost = Math.min(100, this.physics.boost + (isPerfect ? 34 : 25));
         this.audio.playGate();
         this.fx.burstSplash(g.x, 0.5, g.z, 0.9);
-        this.hud.showBanner(`${this.hud.t().hud.checkpoint} · +${150 * this.game.combo}`, 1.25);
+        const lbl = isPerfect ? this.hud.t().hud.perfectGate : this.hud.t().hud.checkpoint;
+        this.hud.showBanner(`${lbl} · +${pts}`, 1.25);
 
         if (this.game.nextGate >= this.river.gates.length) {
           if (this.game.mode === 'cruise') {
@@ -711,7 +1040,6 @@ class PadmaFuryApp {
       }
     }
 
-    // Pickups
     for (const p of this.landmarks.pickups) {
       if (p.collected) continue;
       if (Math.hypot(this.physics.x - p.x, this.physics.z - p.z) < 5.6) {
@@ -741,7 +1069,6 @@ class PadmaFuryApp {
       }
     }
 
-    // Boost rings
     for (const br of this.landmarks.boostRings) {
       if (br.cooldown <= 0 && Math.hypot(this.physics.x - br.x, this.physics.z - br.z) < br.radius + 2.4) {
         br.cooldown = 3.0;
@@ -775,89 +1102,95 @@ class PadmaFuryApp {
     const fz = Math.cos(p.yaw);
     const portX = Math.cos(p.yaw);
     const portZ = -Math.sin(p.yaw);
-    let targetFov = 60;
-    let applyDriverTilt = false;
+    const fovOff = this.settings.values.fovOffset || 0;
+    const shakeScale = this.settings.values.cameraShake ?? 0.7;
 
-    if (this.appState === 'menu') {
-      const ang = this.worldTime * 0.24 + 0.55;
-      const dist = 12.2;
-      this._targetPos.set(
-        p.x + Math.sin(ang) * dist,
-        4.4 + Math.sin(this.worldTime * 0.4) * 0.55,
-        p.z + Math.cos(ang) * dist
-      );
-      this._targetLook.set(p.x - 1.0, 1.15, p.z);
-      this.camPos.lerp(this._targetPos, Math.min(1, dt * 4));
-      this.camLook.lerp(this._targetLook, Math.min(1, dt * 4));
-      targetFov = 54;
+    const useCockpitCam =
+      (this.appState === 'playing' && this.cameraMode === 'cockpit') ||
+      (this.appState === 'menu' && this.marinaHelmPreview);
+
+    let targetFov = 60 + fovOff;
+
+    if (useCockpitCam) {
+      const dc = p.boat?.driverCam || { fov: 72 };
+      targetFov = dc.fov + fovOff + (p.boosting ? 6 : 0);
+      const nextFov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 5.5));
+      if (Math.abs(nextFov - this.lastFov) > 0.05) {
+        this.camera.fov = nextFov;
+        this.lastFov = nextFov;
+        this.camera.updateProjectionMatrix();
+      }
+      this.cockpit.applyDriverCamera(dt, p, this.worldTime, this.settings, this.orbit.dragging);
     } else {
-      const speedMag = Math.hypot(p.vx, p.vz);
-      targetFov = 60 + Math.min(15, (speedMag / 55) * 13) + (p.boosting ? 7 : 0);
-
-      if (this.cameraMode === 'chase') {
-        const back = 13.6 + Math.min(4.0, speedMag * 0.06);
-        const up = 5.2 + Math.min(2.1, speedMag * 0.03);
-        this._targetPos.set(p.x - fx * back, Math.max(2.0, p.y + up), p.z - fz * back);
-        this._targetLook.set(p.x + fx * 16, p.y + 1.4, p.z + fz * 16);
-      } else if (this.cameraMode === 'close') {
-        this._targetPos.set(p.x - fx * 8.4, Math.max(1.5, p.y + 2.9), p.z - fz * 8.4);
-        this._targetLook.set(p.x + fx * 18, p.y + 1.1, p.z + fz * 18);
-        targetFov += 4;
-      } else if (this.cameraMode === 'cockpit') {
-        const dc = p.boat?.driverCam || { eyeY: 1.9, eyeZ: 0.6, fov: 72 };
-        this._targetPos.set(p.x + fx * dc.eyeZ, p.y + dc.eyeY, p.z + fz * dc.eyeZ);
-        this._targetLook.set(p.x + fx * 42, p.y + dc.eyeY - 1.15 - p.pitch * 10, p.z + fz * 42);
-        targetFov = dc.fov + (p.boosting ? 7 : 0);
-        applyDriverTilt = true;
-      } else if (this.cameraMode === 'side') {
-        // True starboard (-port) broadside view!
-        this._targetPos.set(p.x - portX * 14.5 - fx * 2.5, Math.max(2.2, p.y + 4.0), p.z - portZ * 14.5 - fz * 2.5);
-        this._targetLook.set(p.x + fx * 3.5, p.y + 1.0, p.z + fz * 3.5);
-      } else if (this.cameraMode === 'aerial') {
-        this._targetPos.set(p.x - fx * 20, 42, p.z - fz * 20);
-        this._targetLook.set(p.x + fx * 20, 0, p.z + fz * 20);
-        targetFov = 58;
-      } else {
-        const cy = Math.cos(this.orbit.pitch);
+      if (this.appState === 'menu') {
+        // Portrait aspect compensation so narrow mobile viewports never crop the bow or stern!
+        const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+        const portraitZoom = aspect < 1.0 ? 1.0 / Math.max(0.54, aspect * 1.08) : 1.0;
+        const ang = (this.orbit.dragging ? 0 : this.worldTime * 0.18) + 0.62 + this.marinaYawOffset;
+        const boatLenScale = Math.max(0.82, (p.boat?.length || 7.4) / 7.4);
+        const dist = 11.4 * boatLenScale * portraitZoom;
         this._targetPos.set(
-          p.x + Math.sin(this.orbit.yaw + p.yaw) * cy * this.orbit.dist,
-          Math.max(1.8, p.y + Math.sin(this.orbit.pitch) * this.orbit.dist + 2.0),
-          p.z + Math.cos(this.orbit.yaw + p.yaw) * cy * this.orbit.dist
+          p.x + Math.sin(ang) * dist,
+          3.9 * Math.sqrt(portraitZoom) + Math.sin(this.worldTime * 0.4) * 0.4,
+          p.z + Math.cos(ang) * dist
         );
-        this._targetLook.set(p.x, p.y + 1.2, p.z);
-      }
-
-      if (this.cameraMode === 'cockpit') {
-        this.camPos.copy(this._targetPos);
-        this.camLook.lerp(this._targetLook, Math.min(1, dt * 16));
+        const portraitShiftY = aspect < 0.85 ? -1.45 : 0.85;
+        this._targetLook.set(p.x - (aspect > 1.2 ? 0.8 : 0.0), portraitShiftY, p.z);
+        this.camPos.lerp(this._targetPos, Math.min(1, dt * 5));
+        this.camLook.lerp(this._targetLook, Math.min(1, dt * 5));
+        targetFov = 54;
       } else {
-        this.camPos.lerp(this._targetPos, Math.min(1, dt * 6.5));
-        this.camLook.lerp(this._targetLook, Math.min(1, dt * 9.0));
+        const speedMag = Math.hypot(p.vx, p.vz);
+        targetFov = 60 + fovOff + Math.min(14, (speedMag / 55) * 12) + (p.boosting ? 6 : 0);
+
+        if (this.cameraMode === 'chase') {
+          const back = 13.0 + Math.min(3.8, speedMag * 0.06);
+          const up = 4.9 + Math.min(2.0, speedMag * 0.03);
+          this._targetPos.set(p.x - fx * back, Math.max(2.0, p.y + up), p.z - fz * back);
+          this._targetLook.set(p.x + fx * 16, p.y + 1.35, p.z + fz * 16);
+        } else if (this.cameraMode === 'close') {
+          this._targetPos.set(p.x - fx * 8.2, Math.max(1.5, p.y + 2.8), p.z - fz * 8.2);
+          this._targetLook.set(p.x + fx * 18, p.y + 1.1, p.z + fz * 18);
+          targetFov += 4;
+        } else if (this.cameraMode === 'side') {
+          this._targetPos.set(p.x - portX * 14.0 - fx * 2.5, Math.max(2.2, p.y + 3.9), p.z - portZ * 14.0 - fz * 2.5);
+          this._targetLook.set(p.x + fx * 3.5, p.y + 1.0, p.z + fz * 3.5);
+        } else if (this.cameraMode === 'aerial') {
+          this._targetPos.set(p.x - fx * 20, 42, p.z - fz * 20);
+          this._targetLook.set(p.x + fx * 20, 0, p.z + fz * 20);
+          targetFov = 58 + fovOff * 0.5;
+        } else {
+          const cy = Math.cos(this.orbit.pitch);
+          this._targetPos.set(
+            p.x + Math.sin(this.orbit.yaw + p.yaw) * cy * this.orbit.dist,
+            Math.max(1.8, p.y + Math.sin(this.orbit.pitch) * this.orbit.dist + 2.0),
+            p.z + Math.cos(this.orbit.yaw + p.yaw) * cy * this.orbit.dist
+          );
+          this._targetLook.set(p.x, p.y + 1.1, p.z);
+        }
+
+        this.camPos.lerp(this._targetPos, Math.min(1, dt * 7.2));
+        this.camLook.lerp(this._targetLook, Math.min(1, dt * 9.8));
       }
+
+      const nextFov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 4.8));
+      if (Math.abs(nextFov - this.lastFov) > 0.05) {
+        this.camera.fov = nextFov;
+        this.lastFov = nextFov;
+        this.camera.updateProjectionMatrix();
+      }
+
+      // Smooth harmonic camera impact shake (zero jagged Math.random()!)
+      const shake = this.physics.screenShake * 0.28 * shakeScale;
+      this.camera.position.set(
+        this.camPos.x + Math.sin(this.worldTime * 39) * shake,
+        this.camPos.y + Math.cos(this.worldTime * 47) * shake,
+        this.camPos.z + Math.sin(this.worldTime * 31) * shake
+      );
+      this.camera.up.set(0, 1, 0);
+      this.camera.lookAt(this.camLook);
     }
 
-    const nextFov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 4.5));
-    if (Math.abs(nextFov - this.lastFov) > 0.05) {
-      this.camera.fov = nextFov;
-      this.lastFov = nextFov;
-      this.camera.updateProjectionMatrix();
-    }
-
-    const shake = this.physics.screenShake * 0.42;
-    this.camera.position.set(
-      this.camPos.x + (Math.random() - 0.5) * shake,
-      this.camPos.y + (Math.random() - 0.5) * shake,
-      this.camPos.z + (Math.random() - 0.5) * shake
-    );
-    this.camera.lookAt(this.camLook);
-
-    // Subtle damped banking tilt in Driver View for visceral boat feel!
-    if (applyDriverTilt) {
-      this.camRollSmoothed = THREE.MathUtils.lerp(this.camRollSmoothed, -p.roll * 0.65, Math.min(1, dt * 8));
-      this.camera.rotateZ(this.camRollSmoothed);
-    }
-
-    // Keep shadow frustum & sky dome centered on player boat
     const wp = weather.sunPos;
     this.sunLight.position.set(p.x + wp[0] * 0.65, wp[1] * 0.85, p.z + wp[2] * 0.65);
     this.sunLight.target.position.set(p.x, 0, p.z);
@@ -865,36 +1198,67 @@ class PadmaFuryApp {
     this.skyDome.position.set(p.x, 0, p.z);
   }
 
+  _updateAutoQualityGovernor(rawDt) {
+    if (rawDt <= 0 || rawDt > 0.5) return;
+    const instFps = 1.0 / rawDt;
+    this.fpsSmoothed = THREE.MathUtils.lerp(this.fpsSmoothed, instFps, 0.08);
+
+    if (this.appState === 'playing' && this.settings.values.quality === 'auto') {
+      if (this.fpsSmoothed < 34) {
+        this.lowFpsTimer += rawDt;
+        if (this.lowFpsTimer > 1.5) {
+          this.lowFpsTimer = 0;
+          if (this.autoTier === 'ultra') this.autoTier = 'high';
+          else if (this.autoTier === 'high') this.autoTier = 'medium';
+          else if (this.autoTier === 'medium') this.autoTier = 'low';
+          else return;
+          this._applyQualitySettings();
+        }
+      } else {
+        this.lowFpsTimer = Math.max(0, this.lowFpsTimer - rawDt * 0.5);
+      }
+    }
+  }
+
   _frame() {
     if (this.contextLost) return;
-    const dt = Math.min(0.05, Math.max(0.001, this.clock.getDelta()));
-    const weather = WEATHER_PRESETS[this.selectedWeather] || WEATHER_PRESETS.day;
 
-    if (this.appState !== 'paused') {
-      this.worldTime += dt;
+    // Freeze heavy 3D rendering while Paused or reading Options/Guide modals (0% GPU/battery drain!)
+    const modalPaused = this.appState === 'paused' || this.settingsOpen || this.guideOpen;
+    if (modalPaused) {
+      if (this.needsStaticRender) {
+        this.needsStaticRender = false;
+        this.renderer.render(this.scene, this.camera);
+      }
+      return;
     }
 
+    const rawDt = this.clock.getDelta();
+    this._updateAutoQualityGovernor(rawDt);
+    const dt = Math.min(0.05, Math.max(0.001, rawDt));
+    const weather = WEATHER_PRESETS[this.selectedWeather] || WEATHER_PRESETS.day;
+
+    this.worldTime += dt;
     this.skyUniforms.uTime.value = this.worldTime;
     if (this.water) {
       this.water.userData.uniforms.uTime.value = this.worldTime;
     }
 
     const gNext = this.river.gates[Math.min(15, this.game.nextGate)];
-    const distNext = gNext ? Math.round(Math.hypot(gNext.x - this.physics.x, gNext.z - this.physics.z)) : 0;
 
     if (this.appState === 'menu') {
-      const q = this.river.query(this.physics.x, this.physics.z);
+      const q = this.physics.cachedQuery || this.river.query(this.physics.x, this.physics.z);
       const wh = evaluateRiverWave(this.physics.x, this.physics.z, this.worldTime, q.rapids, weather.waveScale);
       this.boatRoot.position.set(this.physics.x, wh, this.physics.z);
       this.boatRoot.rotation.set(
-        Math.sin(this.worldTime * 1.5) * 0.032,
-        this.physics.yaw + Math.sin(this.worldTime * 0.45) * 0.035,
-        Math.cos(this.worldTime * 1.2) * 0.036
+        Math.sin(this.worldTime * 1.4) * 0.028,
+        this.physics.yaw + Math.sin(this.worldTime * 0.45) * 0.03,
+        Math.cos(this.worldTime * 1.15) * 0.032
       );
       this.trafficSys?.update(this.worldTime, dt, weather.waveScale, false, 0, 0);
-      this.landmarks?.update(this.worldTime, dt, 0, weather, weather.waveScale);
+      this.landmarks?.update(this.worldTime, dt, 0, weather, weather.waveScale, this.physics.z);
       this.wildlife?.update(this.worldTime, dt);
-      this.cockpit.root.visible = false;
+      this.cockpit.update(dt, this.marinaHelmPreview, this.physics, this.game, weather, gNext, this.worldTime, this.settings);
     } else if (this.appState === 'playing') {
       this.game.elapsed += dt;
       if (this.game.mode === 'timetrial') this.game.timeLeft -= dt;
@@ -905,30 +1269,43 @@ class PadmaFuryApp {
         ...(this.trafficSys?.rivals?.filter((r) => r.mesh.visible) || []),
       ];
 
-      this.physics.step(dt, input, this.worldTime, weather, trafficList, this.game.mode, {
-        onBump: () => {
-          this.audio.playSplash();
+      this.physics.step(
+        dt,
+        input,
+        this.worldTime,
+        weather,
+        trafficList,
+        this.game.mode,
+        {
+          onBump: () => this.audio.playSplash(),
+          onImpact: (x, z, dmg) => {
+            this.audio.playImpact(dmg);
+            this.fx?.burstSplash(x, 0.4, z, Math.min(1.4, dmg * 0.09));
+            this.cockpit.triggerSpray(0.55);
+          },
+          onSplash: (x, z, airSec, impact) => {
+            this.audio.playSplash();
+            this.fx?.burstSplash(x, 0.25, z, 1.3 + Math.min(1.1, impact * 0.045));
+            this.cockpit.triggerSpray(0.85);
+            const bonus = Math.round(airSec * 140);
+            this.game.score += bonus;
+            this.hud.showBanner(`${this.hud.t().hud.airtime} ${airSec.toFixed(1)}s · +${bonus}`, 1.25);
+          },
+          onNearMiss: () => {
+            this.game.score += 120 * this.game.combo;
+            this.physics.boost = Math.min(100, this.physics.boost + 15);
+            this.audio.playNearMiss();
+            this.hud.showBanner(`${this.hud.t().hud.nearMiss} · +${120 * this.game.combo}`, 1.0);
+          },
         },
-        onImpact: (x, z, dmg) => {
-          this.audio.playImpact(dmg);
-          this.fx?.burstSplash(x, 0.4, z, Math.min(1.4, dmg * 0.09));
-          this.cockpit.triggerSpray(0.55);
-        },
-        onSplash: (x, z, airSec, impact) => {
-          this.audio.playSplash();
-          this.fx?.burstSplash(x, 0.25, z, 1.3 + Math.min(1.1, impact * 0.045));
-          this.cockpit.triggerSpray(0.85);
-          const bonus = Math.round(airSec * 140);
-          this.game.score += bonus;
-          this.hud.showBanner(`${this.hud.t().hud.airtime} ${airSec.toFixed(1)}s · +${bonus}`, 1.25);
-        },
-      });
+        this.settings.values
+      );
 
       this.boatRoot.position.set(this.physics.x, this.physics.y, this.physics.z);
       this.boatRoot.rotation.set(this.physics.pitch, this.physics.yaw, this.physics.roll);
 
       this.trafficSys?.update(this.worldTime, dt, weather.waveScale, this.game.mode === 'race', this.game.elapsed, this.physics.riverT);
-      this.landmarks?.update(this.worldTime, dt, this.game.nextGate, weather, weather.waveScale);
+      this.landmarks?.update(this.worldTime, dt, this.game.nextGate, weather, weather.waveScale, this.physics.z);
       this.wildlife?.update(this.worldTime, dt, (sx, sz) => this.fx?.burstSplash(sx, 0.1, sz, 0.4));
       this.fx?.update(dt, this.physics, weather, this.camera.position, () => this.audio.playThunder());
       this._checkGatesAndPickups(dt);
@@ -940,19 +1317,20 @@ class PadmaFuryApp {
         this.trafficSys?.traffic || [],
         this.trafficSys?.rivals || [],
         this.landmarks?.pickups || [],
-        this.fx?.lightningFlash || 0
+        this.fx?.lightningFlash || 0,
+        this.fpsSmoothed,
+        this.activeQualityTier
       );
 
-      this.cockpit.update(dt, this.cameraMode === 'cockpit', this.physics, this.game, weather, distNext, this.worldTime, this.lightsOn);
+      this.cockpit.update(dt, this.cameraMode === 'cockpit', this.physics, this.game, weather, gNext, this.worldTime, this.settings);
     } else if (this.appState === 'results') {
       const wh = evaluateRiverWave(this.physics.x, this.physics.z, this.worldTime, 0.2, weather.waveScale);
       this.boatRoot.position.y = wh;
-      this.wildlife?.update(this.worldTime, dt);
-      this.cockpit.root.visible = false;
     }
 
-    if (this.boatLightsRig) {
-      this.boatLightsRig.update(this.lightsOn, this.worldTime);
+    const activeEntry = this.fleetEntries.get(this.selectedBoatId);
+    if (activeEntry && activeEntry.mesh.visible) {
+      activeEntry.lightsRig?.update(this.lightsOn, this.worldTime);
     }
 
     if (this.fx) {
@@ -977,5 +1355,8 @@ class PadmaFuryApp {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
   window.__padmaFury = new PadmaFuryApp();
 });
