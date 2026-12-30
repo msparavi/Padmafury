@@ -277,16 +277,16 @@ export class CockpitRig {
     const humY = Math.sin(worldTime * (11 + speedRatio * 14)) * 0.0018 * speedRatio * shakeScale;
     const swayX = Math.cos(worldTime * 2.4) * 0.0035 * shakeScale;
 
-    // G-force lateral lean into cornering + apex look-ahead yaw
-    const targetLat = THREE.MathUtils.clamp(physics.steerState * (dc.leanAmount ?? 0.08), -0.16, 0.16);
-    this.headLateral = THREE.MathUtils.lerp(this.headLateral, targetLat, Math.min(1, dt * 7.5));
+    // G-force lateral lean into cornering + ultra-smooth subtle apex look-ahead (zero dizzying snap!)
+    const targetLat = THREE.MathUtils.clamp(physics.steerState * (dc.leanAmount ?? 0.04), -0.07, 0.07);
+    this.headLateral = THREE.MathUtils.lerp(this.headLateral, targetLat, Math.min(1, dt * 4.2));
 
-    const targetLookYaw = lookAheadOn ? physics.steerState * 0.16 + physics.angVel * 0.048 : 0;
-    this.headLookYaw = THREE.MathUtils.lerp(this.headLookYaw, targetLookYaw, Math.min(1, dt * 7.2));
+    const targetLookYaw = lookAheadOn ? physics.steerState * 0.062 + physics.angVel * 0.018 : 0;
+    this.headLookYaw = THREE.MathUtils.lerp(this.headLookYaw, targetLookYaw, Math.min(1, dt * 3.8));
 
     if (!isDraggingFreeLook) {
-      this.freeLookYaw = THREE.MathUtils.lerp(this.freeLookYaw, 0, Math.min(1, dt * 7.0));
-      this.freeLookPitch = THREE.MathUtils.lerp(this.freeLookPitch, 0, Math.min(1, dt * 7.0));
+      this.freeLookYaw = THREE.MathUtils.lerp(this.freeLookYaw, 0, Math.min(1, dt * 6.0));
+      this.freeLookPitch = THREE.MathUtils.lerp(this.freeLookPitch, 0, Math.min(1, dt * 6.0));
     }
 
     // Ensure boatRoot world matrix is current before transforming eye position
@@ -304,17 +304,17 @@ export class CockpitRig {
     const totalYaw = this.headLookYaw + this.freeLookYaw;
     const worldGazeYaw = physics.yaw + totalYaw;
     const lookDist = 34.0;
-    const targetPitchTransfer = THREE.MathUtils.clamp(-physics.pitch * 1.5, -0.45, 0.55);
-    this.headPitch = THREE.MathUtils.lerp(this.headPitch, targetPitchTransfer, Math.min(1, dt * 9.0));
+    const targetPitchTransfer = THREE.MathUtils.clamp(-physics.pitch * 1.25, -0.35, 0.45);
+    this.headPitch = THREE.MathUtils.lerp(this.headPitch, targetPitchTransfer, Math.min(1, dt * 5.8));
 
     this._worldLook.set(
       this._worldEye.x + Math.sin(worldGazeYaw) * lookDist,
-      physics.y * 0.62 + (dc.lookWorldY ?? 0.42) + seatExtra * 0.72 + this.headPitch + Math.sin(this.freeLookPitch) * 11.5,
+      physics.y * 0.60 + (dc.lookWorldY ?? 0.42) + seatExtra * 0.72 + this.headPitch + Math.sin(this.freeLookPitch) * 11.5,
       this._worldEye.z + Math.cos(worldGazeYaw) * lookDist
     );
 
     // Smooth impact tremor using continuous phase waves instead of white noise
-    const imp = physics.screenShake * 0.14 * shakeScale;
+    const imp = physics.screenShake * 0.12 * shakeScale;
     if (imp > 0.001) {
       this._worldEye.x += Math.sin(worldTime * 43.0) * imp;
       this._worldEye.y += Math.cos(worldTime * 51.0) * imp;
@@ -324,10 +324,10 @@ export class CockpitRig {
     this.camera.up.set(0, 1, 0);
     this.camera.lookAt(this._worldLook);
 
-    // Natural inner-ear horizon stabilization vs boat hull banking
-    const horizonLock = dc.horizonLock ?? 0.42;
-    const desiredCamRoll = -physics.roll * (1.0 - horizonLock);
-    this.headRoll = THREE.MathUtils.lerp(this.headRoll, desiredCamRoll, Math.min(1, dt * 10.5));
+    // Strong inner-ear horizon lock (76–88%) keeps the horizon calm & level when turning Left/Right!
+    const horizonLock = dc.horizonLock ?? 0.82;
+    const desiredCamRoll = THREE.MathUtils.clamp(-physics.roll * (1.0 - horizonLock), -0.09, 0.09);
+    this.headRoll = THREE.MathUtils.lerp(this.headRoll, desiredCamRoll, Math.min(1, dt * 6.5));
     this.camera.rotateZ(this.headRoll);
   }
 
@@ -402,6 +402,10 @@ export class CockpitRig {
     ctx.lineWidth = 3;
     ctx.strokeRect(4, 4, W - 8, H - 8);
 
+    const gateText = gameState.infinite
+      ? `GATE #${String(gameState.nextGate + 1).padStart(2, '0')} · ∞`
+      : `GATE ${String(Math.min(16, gameState.nextGate + 1)).padStart(2, '0')}/16`;
+
     // Relative bearing to next gate
     let relBearing = 0;
     let distNext = 0;
@@ -459,7 +463,7 @@ export class CockpitRig {
       ctx.textAlign = 'left';
       ctx.fillStyle = '#fde68a';
       ctx.font = 'bold 16px system-ui, sans-serif';
-      ctx.fillText(`GATE ${String(Math.min(16, gameState.nextGate + 1)).padStart(2, '0')}/16`, 356, 56);
+      ctx.fillText(gateText, 356, 56);
       ctx.fillStyle = '#34d399';
       ctx.font = 'bold 30px system-ui, sans-serif';
       ctx.fillText(`${distNext}m`, 356, 92);
@@ -534,7 +538,7 @@ export class CockpitRig {
     ctx.textAlign = 'left';
     ctx.fillStyle = 'rgba(226,238,248,0.78)';
     ctx.font = 'bold 13px system-ui, sans-serif';
-    ctx.fillText(`GATE ${String(Math.min(16, gameState.nextGate + 1)).padStart(2, '0')}/16`, 356, 114);
+    ctx.fillText(gateText, 356, 114);
     ctx.fillStyle = '#fbbf24';
     ctx.font = 'bold 27px system-ui, sans-serif';
     ctx.fillText(`${distNext}m`, 356, 146);

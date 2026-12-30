@@ -1,8 +1,10 @@
 import * as THREE from 'three';
+import { START_Z } from './riverSpline.js';
 
 /**
- * Animated river wildlife: soaring Three.js Stork & Flamingo flocks
- * plus animated leaping Quaternius Dolphin & Fish arcs with splash triggers!
+ * Endless-ready animated river wildlife: soaring Stork & Flamingo flocks
+ * plus leaping River Dolphins & Fish that seamlessly recycle ahead of the player
+ * across infinite procedural river stretches (zero extra memory allocations!).
  */
 export function buildWildlife(scene, river, assets) {
   const group = new THREE.Group();
@@ -18,7 +20,21 @@ export function buildWildlife(scene, river, assets) {
     { key: 'wild_flamingo', scale: 0.042 },
   ];
 
-  for (let i = 0; i < 16; i++) {
+  const placeBirdAtZ = (b, z) => {
+    const f = river.getSampleAtZ(z);
+    b.pivotX = f.x;
+    b.pivotZ = f.z;
+  };
+
+  const placeJumperAtZ = (j, z, sideSign) => {
+    const f = river.getSampleAtZ(z);
+    const lat = sideSign * 0.30 * f.halfWidth;
+    j.baseX = f.x + f.rx * lat;
+    j.baseZ = f.z + f.rz * lat;
+    j.yaw = Math.atan2(f.tx, f.tz);
+  };
+
+  for (let i = 0; i < 14; i++) {
     const cfg = birdConfigs[i % birdConfigs.length];
     const obj = assets.getRawClone(cfg.key);
     const clips = assets.getAnimations(cfg.key);
@@ -28,15 +44,8 @@ export function buildWildlife(scene, river, assets) {
       if (m.isMesh) m.castShadow = false;
     });
 
-    const t = 0.08 + (i / 16) * 0.85;
-    const f = river.getSampleAt(t);
-    const pivotX = f.x;
-    const pivotZ = f.z;
-    const radius = 26 + (i % 4) * 14;
-    const altitude = 22 + (i % 5) * 6;
-    const speed = 0.25 + (i % 3) * 0.1;
-    const phase = i * 1.15;
-
+    const z = START_Z - 140 - i * 115;
+    const f = river.getSampleAtZ(z);
     if (clips.length > 0) {
       const mixer = new THREE.AnimationMixer(obj);
       const act = mixer.clipAction(clips[0]);
@@ -46,10 +55,18 @@ export function buildWildlife(scene, river, assets) {
     }
 
     group.add(obj);
-    birds.push({ obj, pivotX, pivotZ, radius, altitude, speed, phase, scatterBoost: 0 });
+    birds.push({
+      obj,
+      pivotX: f.x,
+      pivotZ: f.z,
+      radius: 26 + (i % 4) * 14,
+      altitude: 22 + (i % 5) * 6,
+      speed: 0.25 + (i % 3) * 0.1,
+      phase: i * 1.15,
+      scatterBoost: 0,
+    });
   }
 
-  // Leaping River Dolphins & Fish (now with swimming AnimationMixer clips!)
   for (let i = 0; i < 8; i++) {
     const key = i % 2 === 0 ? 'wild_dolphin' : 'wild_fish';
     const obj = assets.cloneNormalized(key, { length: key === 'wild_dolphin' ? 3.8 : 1.8, bottomAtZero: false });
@@ -62,15 +79,33 @@ export function buildWildlife(scene, river, assets) {
       act.play();
       mixers.push(mixer);
     }
-    const t = 0.12 + i * 0.105;
-    const f = river.getSampleAt(t);
-    const lat = (i % 2 === 0 ? -0.3 : 0.32) * f.halfWidth;
-    const baseX = f.x + f.rx * lat;
-    const baseZ = f.z + f.rz * lat;
-    const yaw = Math.atan2(f.tx, f.tz);
+    const z = START_Z - 200 - i * 180;
+    const sideSign = i % 2 === 0 ? -1 : 1;
+    const j = {
+      obj,
+      baseX: 0,
+      baseZ: z,
+      yaw: Math.PI,
+      sideSign,
+      period: 5.5 + (i % 3) * 1.8,
+      phase: i * 1.4,
+      wasVisible: false,
+    };
+    placeJumperAtZ(j, z, sideSign);
     group.add(obj);
-    jumpers.push({ obj, baseX, baseZ, yaw, period: 5.5 + (i % 3) * 1.8, phase: i * 1.4, wasVisible: false });
+    jumpers.push(j);
   }
+
+  const resetAroundStart = () => {
+    birds.forEach((b, i) => {
+      b.scatterBoost = 0;
+      placeBirdAtZ(b, START_Z - 140 - i * 115);
+    });
+    jumpers.forEach((j, i) => {
+      j.wasVisible = false;
+      placeJumperAtZ(j, START_Z - 200 - i * 180, j.sideSign);
+    });
+  };
 
   const scatterNear = (x, z) => {
     for (const b of birds) {
@@ -80,10 +115,15 @@ export function buildWildlife(scene, river, assets) {
     }
   };
 
-  const update = (time, dt, onJumpSplash = null) => {
+  const update = (time, dt, onJumpSplash = null, playerZ = 0) => {
     for (const m of mixers) m.update(dt);
 
     for (const b of birds) {
+      // Recycle birds that fall behind the player ahead onto the newly generated river!
+      if (b.pivotZ > playerZ + 280) {
+        const nextZ = Math.max(river.frontierZ + 120, playerZ - 620 - (b.phase * 47) % 420);
+        placeBirdAtZ(b, nextZ);
+      }
       b.scatterBoost = Math.max(0, b.scatterBoost - dt * 0.7);
       const ang = time * b.speed * (1 + b.scatterBoost) + b.phase;
       const nx = b.pivotX + Math.cos(ang) * b.radius;
@@ -96,9 +136,13 @@ export function buildWildlife(scene, river, assets) {
     }
 
     for (const j of jumpers) {
+      if (j.baseZ > playerZ + 240) {
+        const nextZ = Math.max(river.frontierZ + 140, playerZ - 540 - (j.phase * 65) % 460);
+        placeJumperAtZ(j, nextZ, j.sideSign);
+      }
       const cyc = ((time + j.phase) % j.period) / j.period;
       const vis = cyc < 0.28;
-      if (vis !== j.wasVisible && onJumpSplash) {
+      if (vis !== j.wasVisible && onJumpSplash && Math.abs(j.baseZ - playerZ) < 260) {
         const edgeFwd = vis ? -4.5 : 4.5;
         onJumpSplash(j.baseX + Math.sin(j.yaw) * edgeFwd, j.baseZ + Math.cos(j.yaw) * edgeFwd);
       }
@@ -120,5 +164,5 @@ export function buildWildlife(scene, river, assets) {
     }
   };
 
-  return { group, update, scatterNear };
+  return { group, update, scatterNear, resetAroundStart };
 }

@@ -1,21 +1,24 @@
 import * as THREE from 'three';
+import { START_Z } from './riverSpline.js';
 import { evaluateRiverWave } from './water.js';
 
-const SECTOR_COUNT = 6;
-
 function makeSeededRand(seedInit = 20261229) {
-  let s = seedInit;
+  let a = (seedInit >>> 0) || 998877;
   return () => {
-    s = (s * 16807) % 2147483647;
-    return (s - 1) / 2147483646;
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
 
-function buildChunkedInstancedModel(
+function buildChunkInstancedModel(
   assets,
   key,
   transforms,
   targetSize,
+  disposables,
   { castShadow = false, normalizeBy = 'height', yRatio = 1.0, tintRange = false } = {}
 ) {
   const src = assets.models.get(key);
@@ -34,12 +37,6 @@ function buildChunkedInstancedModel(
   const refDim = normalizeBy === 'diameter' ? Math.max(sz.x, sz.z, 0.001) : Math.max(sz.y, 0.001);
   const baseScale = targetSize / refDim;
 
-  const buckets = Array.from({ length: SECTOR_COUNT }, () => []);
-  for (const tr of transforms) {
-    const zNorm = THREE.MathUtils.clamp((200 - tr.z) / 2480, 0, 0.999);
-    buckets[Math.floor(zNorm * SECTOR_COUNT)].push(tr);
-  }
-
   const grp = new THREE.Group();
   const dummy = new THREE.Object3D();
   const col = new THREE.Color();
@@ -50,44 +47,44 @@ function buildChunkedInstancedModel(
     geo.translate(-center.x, -box.min.y, -center.z);
     geo.scale(baseScale, baseScale * yRatio, baseScale);
     geo.computeBoundingSphere();
+    disposables.geos.push(geo);
 
-    const mat = Array.isArray(m.material) ? m.material[0].clone() : m.material.clone();
+    const baseMat = Array.isArray(m.material) ? m.material[0] : m.material;
+    const mat = baseMat.clone();
     if (mat.isMeshStandardMaterial) {
       mat.envMapIntensity = 0.68;
       mat.roughness = Math.max(0.58, mat.roughness ?? 0.78);
     }
+    disposables.mats.push(mat);
 
-    for (const chunk of buckets) {
-      if (chunk.length === 0) continue;
-      const inst = new THREE.InstancedMesh(geo, mat, chunk.length);
-      inst.castShadow = castShadow;
-      inst.receiveShadow = true;
+    const inst = new THREE.InstancedMesh(geo, mat, transforms.length);
+    inst.castShadow = castShadow;
+    inst.receiveShadow = true;
 
-      chunk.forEach((tr, i) => {
-        dummy.position.set(tr.x, tr.y, tr.z);
-        dummy.rotation.set(tr.tiltX || 0, tr.rotY || 0, tr.tiltZ || 0);
-        const sx = tr.sx ?? tr.scale ?? 1;
-        const sy = tr.sy ?? tr.scale ?? 1;
-        const szS = tr.sz ?? tr.scale ?? 1;
-        dummy.scale.set(sx, sy, szS);
-        dummy.updateMatrix();
-        inst.setMatrixAt(i, dummy.matrix);
-        if (tintRange && tr.tint !== undefined) {
-          col.setRGB(tr.tint, tr.tint * 1.02, tr.tint * 0.96);
-          inst.setColorAt(i, col);
-        }
-      });
-      inst.instanceMatrix.needsUpdate = true;
-      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-      inst.computeBoundingSphere();
-      grp.add(inst);
-    }
+    transforms.forEach((tr, i) => {
+      dummy.position.set(tr.x, tr.y, tr.z);
+      dummy.rotation.set(tr.tiltX || 0, tr.rotY || 0, tr.tiltZ || 0);
+      const sx = tr.sx ?? tr.scale ?? 1;
+      const sy = tr.sy ?? tr.scale ?? 1;
+      const szS = tr.sz ?? tr.scale ?? 1;
+      dummy.scale.set(sx, sy, szS);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+      if (tintRange && tr.tint !== undefined) {
+        col.setRGB(tr.tint, tr.tint * 1.02, tr.tint * 0.96);
+        inst.setColorAt(i, col);
+      }
+    });
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    inst.computeBoundingSphere();
+    grp.add(inst);
   }
 
   return grp;
 }
 
-function buildGateBuoy(assets, isFinish = false, glowTex = null) {
+function buildGateBuoy(assets, isFinish, glowTex, disposables) {
   const g = new THREE.Group();
   const buoyModel = assets.cloneNormalized('prop_nav_buoy', { height: 5.2, bottomAtZero: true });
   if (buoyModel) {
@@ -96,6 +93,7 @@ function buildGateBuoy(assets, isFinish = false, glowTex = null) {
         if (o.isMesh && o.material) {
           o.material = o.material.clone();
           o.material.color.setHex(0xfbbf24);
+          disposables.mats.push(o.material);
         }
       });
     }
@@ -104,24 +102,25 @@ function buildGateBuoy(assets, isFinish = false, glowTex = null) {
   }
 
   const lampColor = isFinish ? 0xfef08a : 0x38bdf8;
-  const lamp = new THREE.Mesh(
-    new THREE.SphereGeometry(0.28, 8, 8),
-    new THREE.MeshBasicMaterial({ color: lampColor })
-  );
+  const lampGeo = new THREE.SphereGeometry(0.28, 8, 8);
+  const lampMat = new THREE.MeshBasicMaterial({ color: lampColor });
+  disposables.geos.push(lampGeo);
+  disposables.mats.push(lampMat);
+  const lamp = new THREE.Mesh(lampGeo, lampMat);
   lamp.position.y = 4.35;
   g.add(lamp);
 
   if (glowTex) {
-    const sp = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: glowTex,
-        color: lampColor,
-        transparent: true,
-        opacity: 0.72,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
+    const spMat = new THREE.SpriteMaterial({
+      map: glowTex,
+      color: lampColor,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    disposables.mats.push(spMat);
+    const sp = new THREE.Sprite(spMat);
     sp.position.y = 4.35;
     sp.scale.setScalar(2.6);
     g.add(sp);
@@ -145,19 +144,66 @@ function buildPickupMesh(type, assets) {
       return m;
     }
   }
-  // Hydro-Nitro twin metallic cylinder pod (zero wooden crates or boxes floating in the river!)
   return assets.cloneNormalized('prop_nitro', { height: 2.15, bottomAtZero: false });
 }
 
-export function buildLandmarksAndProps(scene, river, assets) {
-  const rand = makeSeededRand(998877);
+function _createLanternPost(lanternMats, lanternSprites, glowTex, disposables) {
+  const g = new THREE.Group();
+  const postGeo = new THREE.CylinderGeometry(0.08, 0.12, 3.6, 6);
+  const postMat = new THREE.MeshStandardMaterial({ color: 0x3b2f24, roughness: 0.85 });
+  const bulbGeo = new THREE.SphereGeometry(0.26, 8, 8);
+  const bulbMat = new THREE.MeshStandardMaterial({
+    color: 0xffdf99,
+    emissive: 0xffa63a,
+    emissiveIntensity: 0.5,
+    roughness: 0.2,
+  });
+  disposables.geos.push(postGeo, bulbGeo);
+  disposables.mats.push(postMat, bulbMat);
+
+  const post = new THREE.Mesh(postGeo, postMat);
+  post.position.y = 1.8;
+  g.add(post);
+
+  const bulb = new THREE.Mesh(bulbGeo, bulbMat);
+  bulb.position.y = 3.7;
+  g.add(bulb);
+  lanternMats.push(bulbMat);
+
+  if (glowTex) {
+    const spMat = new THREE.SpriteMaterial({
+      map: glowTex,
+      color: 0xffcc77,
+      transparent: true,
+      opacity: 0.5,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    disposables.mats.push(spMat);
+    const sp = new THREE.Sprite(spMat);
+    sp.position.y = 3.7;
+    sp.scale.setScalar(3.4);
+    g.add(sp);
+    lanternSprites.push(sp);
+  }
+  return g;
+}
+
+/**
+ * Builds all 3D landmarks, bridges, river ghats, sandbar chars, dredgers, channel towers,
+ * bank flora, jump ramps, whirlpools, gates, pickups, and boost rings for a SINGLE 900m chunk.
+ * Everything created inside this chunk is tracked cleanly for O(1) disposal when streamed out!
+ */
+export function buildChunkLandmarks(river, chunk, assets) {
+  const rand = makeSeededRand(chunk.seed ^ 0x51a7b3);
   const group = new THREE.Group();
-  group.name = 'RiverLandmarks';
-  scene.add(group);
+  group.name = `LandmarksChunk_${chunk.index}`;
 
   const detailFloraGroup = new THREE.Group();
-  detailFloraGroup.name = 'DetailFloraLayer';
+  detailFloraGroup.name = `DetailFloraChunk_${chunk.index}`;
   group.add(detailFloraGroup);
+
+  const disposables = { geos: [], mats: [], texs: [] };
 
   const glowTex = assets.textures.get('glow_soft');
   const whirlTex = assets.textures.get('whirlpool_tex');
@@ -173,218 +219,255 @@ export function buildLandmarksAndProps(scene, river, assets) {
   const boostRings = [];
   let lighthouseBeam = null;
 
-  // --- 1. Start Marina: Boathouse + Piers ---
-  const marinaF = river.getSampleAt(river.landmarks.startT);
-  const boathouse = assets.cloneNormalized('world_boathouse', { height: 15.5 });
-  if (boathouse) {
-    const bhX = marinaF.x - marinaF.rx * (marinaF.halfWidth + 5.2);
-    const bhZ = marinaF.z - marinaF.rz * (marinaF.halfWidth + 5.2);
-    boathouse.position.set(bhX, -0.8, bhZ);
-    boathouse.rotation.y = Math.atan2(marinaF.rx, marinaF.rz);
-    group.add(boathouse);
-  }
-
-  [
-    { dt: 0.004, side: -1 },
-    { dt: 0.014, side: 1 },
-  ].forEach(({ dt, side }) => {
-    const pf = river.getSampleAt(river.landmarks.startT + dt);
-    const pier = assets.cloneNormalized('world_dock_pier', { width: 11.5 });
-    if (!pier) return;
-    const px = pf.x + pf.rx * side * (pf.halfWidth - 3.2);
-    const pz = pf.z + pf.rz * side * (pf.halfWidth - 3.2);
-    pier.position.set(px, -2.5, pz);
-    pier.rotation.y = Math.atan2(-pf.rx * side, -pf.rz * side);
-    group.add(pier);
-
-    const lamp = _createLanternPost(lanternMats, lanternSprites, glowTex);
-    lamp.position.set(px - pf.rx * side * 3.6, 3.1, pz - pf.rz * side * 3.6);
-    group.add(lamp);
-  });
-
-  // --- 1B. 5 Bustling Bengal River Ferry & Launch Ghats with Moored Fishing Noukas ---
-  [
-    { t: 0.058, side: 1 },
-    { t: 0.365, side: -1 },
-    { t: river.landmarks.ferryCrossingT - 0.006, side: -1 },
-    { t: river.landmarks.ferryCrossingT + 0.004, side: 1 },
-    { t: 0.825, side: -1 },
-  ].forEach(({ t, side }, idx) => {
-    const gf = river.getSampleAt(t);
-    const ghat = assets.cloneNormalized('world_padma_ghat', { width: 14.8 });
-    if (!ghat) return;
-    const gx = gf.x + gf.rx * side * (gf.halfWidth - 1.4);
-    const gz = gf.z + gf.rz * side * (gf.halfWidth - 1.4);
-    ghat.position.set(gx, -0.45, gz);
-    ghat.rotation.y = Math.atan2(-gf.rx * side, -gf.rz * side);
-    group.add(ghat);
-
-    // Moored country fishing nouka tied up beside the ghat pontoon!
-    const moored = assets.cloneNormalized('world_fishing_nouka', { length: 7.4 });
-    if (moored) {
-      const mx = gx - gf.rx * side * 2.5 + gf.tx * 7.8;
-      const mz = gz - gf.rz * side * 2.5 + gf.tz * 7.8;
-      moored.position.set(mx, -0.35, mz);
-      moored.rotation.y = Math.atan2(gf.tx, gf.tz) + (idx % 2 === 0 ? 0.12 : -0.15);
-      group.add(moored);
-      animatedBuoys.push({ obj: moored, x: mx, z: mz, rapids: gf.rapids, baseY: -0.35, phase: idx * 1.7 });
+  // --- 1. Start Marina Boathouse & Twin Wooden Piers (Chunk 0 only) ---
+  if (chunk.index === 0) {
+    const marinaF = river.getSampleAtZ(START_Z - 95);
+    const boathouse = assets.cloneNormalized('world_boathouse', { height: 15.5 });
+    if (boathouse) {
+      const bhX = marinaF.x - marinaF.rx * (marinaF.halfWidth + 5.2);
+      const bhZ = marinaF.z - marinaF.rz * (marinaF.halfWidth + 5.2);
+      boathouse.position.set(bhX, -0.8, bhZ);
+      boathouse.rotation.y = Math.atan2(marinaF.rx, marinaF.rz);
+      group.add(boathouse);
     }
 
-    const lamp = _createLanternPost(lanternMats, lanternSprites, glowTex);
-    lamp.position.set(gx - gf.rx * side * 3.8, 1.2, gz - gf.rz * side * 3.8);
+    [
+      { dz: 85, side: -1 },
+      { dz: 120, side: 1 },
+    ].forEach(({ dz, side }) => {
+      const pf = river.getSampleAtZ(START_Z - dz);
+      const pier = assets.cloneNormalized('world_dock_pier', { width: 11.5 });
+      if (!pier) return;
+      const px = pf.x + pf.rx * side * (pf.halfWidth - 3.2);
+      const pz = pf.z + pf.rz * side * (pf.halfWidth - 3.2);
+      pier.position.set(px, -2.5, pz);
+      pier.rotation.y = Math.atan2(-pf.rx * side, -pf.rz * side);
+      group.add(pier);
+
+      const lamp = _createLanternPost(lanternMats, lanternSprites, glowTex, disposables);
+      lamp.position.set(px - pf.rx * side * 3.6, 3.1, pz - pf.rz * side * 3.6);
+      group.add(lamp);
+    });
+  }
+
+  // --- 2. Bengal Stepped River Ghats & Moored Fishing Noukas ---
+  chunk.ghats.forEach((gh, idx) => {
+    const ghat = assets.cloneNormalized('world_padma_ghat', { width: 14.8 });
+    if (ghat) {
+      ghat.position.set(gh.x, -0.45, gh.z);
+      ghat.rotation.y = gh.yaw;
+      group.add(ghat);
+    }
+
+    const moored = assets.cloneNormalized('world_fishing_nouka', { length: 7.4 });
+    if (moored) {
+      moored.position.set(gh.mooredX, -0.35, gh.mooredZ);
+      moored.rotation.y = gh.mooredYaw;
+      group.add(moored);
+      animatedBuoys.push({
+        obj: moored,
+        x: gh.mooredX,
+        z: gh.mooredZ,
+        rapids: gh.rapids,
+        baseY: -0.35,
+        phase: idx * 1.7 + chunk.index,
+      });
+    }
+
+    const lamp = _createLanternPost(lanternMats, lanternSprites, glowTex, disposables);
+    lamp.position.set(gh.x - gh.rx * gh.side * 3.8, 1.2, gh.z - gh.rz * gh.side * 3.8);
     group.add(lamp);
   });
 
-  // --- 2. Stone Arch Bridge (t = 0.30) ---
-  const sbF = river.getSampleAt(river.landmarks.stoneBridgeT);
-  const stoneSpan = sbF.halfWidth * 2.55;
-  const stoneBridge = assets.cloneNormalized('world_stone_bridge', { width: stoneSpan, bottomAtZero: false });
-  if (stoneBridge) {
-    stoneBridge.position.set(sbF.x, 3.0, sbF.z);
-    stoneBridge.rotation.y = Math.atan2(sbF.tx, sbF.tz);
-    group.add(stoneBridge);
-  }
-
-  // --- 3. Red Padma Suspension Bridge (t = 0.62) ---
-  const rbF = river.getSampleAt(river.landmarks.suspensionBridgeT);
-  const suspSpan = rbF.halfWidth * 2.95;
-  const suspBridge = assets.cloneNormalized('world_suspension_bridge', { width: suspSpan, bottomAtZero: false });
-  if (suspBridge) {
-    suspBridge.position.set(rbF.x, 12.6, rbF.z);
-    suspBridge.rotation.y = Math.atan2(rbF.tx, rbF.tz);
-    group.add(suspBridge);
-
-    [-0.24, 0.24].forEach((frac) => {
-      const bx = rbF.x + rbF.rx * frac * suspSpan;
-      const bz = rbF.z + rbF.rz * frac * suspSpan;
-      const bulbMat = new THREE.MeshBasicMaterial({ color: 0xff3b30 });
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.95, 8, 8), bulbMat);
-      bulb.position.set(bx, 38.0, bz);
-      group.add(bulb);
-      lanternMats.push(bulbMat);
-      if (glowTex) {
-        const sp = new THREE.Sprite(
-          new THREE.SpriteMaterial({ map: glowTex, color: 0xff453a, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false })
-        );
-        sp.position.set(bx, 38.0, bz);
-        sp.scale.setScalar(8.5);
-        group.add(sp);
-        lanternSprites.push(sp);
+  // --- 3. Bridges (Stone Arch Bridge or Red Suspension Bridge) ---
+  for (const br of chunk.bridges) {
+    if (br.kind === 'stone') {
+      const stoneBridge = assets.cloneNormalized('world_stone_bridge', { width: br.span, bottomAtZero: false });
+      if (stoneBridge) {
+        stoneBridge.position.set(br.x, 3.2, br.z);
+        stoneBridge.rotation.y = br.yaw;
+        group.add(stoneBridge);
       }
+      // Subtle channel guide lights marking the open center arch!
+      const openHalf = br.span * 0.135;
+      for (const side of [-1, 1]) {
+        const lGeo = new THREE.SphereGeometry(0.55, 8, 8);
+        const lMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+        disposables.geos.push(lGeo);
+        disposables.mats.push(lMat);
+        const m = new THREE.Mesh(lGeo, lMat);
+        m.position.set(br.x + br.rx * side * openHalf, 5.2, br.z + br.rz * side * openHalf);
+        group.add(m);
+      }
+    } else if (br.kind === 'suspension') {
+      const suspBridge = assets.cloneNormalized('world_suspension_bridge', { width: br.span, bottomAtZero: false });
+      if (suspBridge) {
+        suspBridge.position.set(br.x, 12.6, br.z);
+        suspBridge.rotation.y = br.yaw;
+        group.add(suspBridge);
+
+        [-0.29, 0.29].forEach((frac) => {
+          const bx = br.x + br.rx * frac * br.span;
+          const bz = br.z + br.rz * frac * br.span;
+          const bulbGeo = new THREE.SphereGeometry(0.95, 8, 8);
+          const bulbMat = new THREE.MeshBasicMaterial({ color: 0xff3b30 });
+          disposables.geos.push(bulbGeo);
+          disposables.mats.push(bulbMat);
+          const bulb = new THREE.Mesh(bulbGeo, bulbMat);
+          bulb.position.set(bx, 38.0, bz);
+          group.add(bulb);
+          lanternMats.push(bulbMat);
+          if (glowTex) {
+            const spMat = new THREE.SpriteMaterial({
+              map: glowTex,
+              color: 0xff453a,
+              transparent: true,
+              opacity: 0.7,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            });
+            disposables.mats.push(spMat);
+            const sp = new THREE.Sprite(spMat);
+            sp.position.set(bx, 38.0, bz);
+            sp.scale.setScalar(8.5);
+            group.add(sp);
+            lanternSprites.push(sp);
+          }
+        });
+      }
+    }
+  }
+
+  // --- 4. Stilt River Village Houses (in Ferry/Bridge biomes) ---
+  if (chunk.theme === 'ferry_village' || chunk.biome === 1) {
+    const count = chunk.theme === 'ferry_village' ? 6 : 3;
+    for (let i = 0; i < count; i++) {
+      const vz = chunk.zStart - (0.18 + (i / count) * 0.68) * (chunk.zStart - chunk.zEnd);
+      if (chunk.bridges.some((br) => Math.abs(br.z - vz) < 60)) continue;
+      if (chunk.ghats.some((gh) => Math.abs(gh.z - vz) < 35)) continue;
+      const vf = river.getSampleAtZ(vz);
+      const side = (i + chunk.index) % 2 === 0 ? 1 : -1;
+      const house = assets.cloneNormalized('world_stilt_house', { height: 11.4 + rand() * 2.4 });
+      if (!house) continue;
+      const dist = vf.halfWidth + 4.5 + rand() * 4.5;
+      const hx = vf.x + vf.rx * side * dist;
+      const hz = vf.z + vf.rz * side * dist;
+      house.position.set(hx, Math.max(-0.5, river.getTerrainHeight(hx, hz) - 2.6), hz);
+      house.rotation.y = Math.atan2(-vf.rx * side, -vf.rz * side) + (rand() - 0.5) * 0.22;
+      group.add(house);
+
+      const winGeo = new THREE.SphereGeometry(0.42, 8, 8);
+      const winMat = new THREE.MeshStandardMaterial({
+        color: 0xffd28a,
+        emissive: 0xffa63a,
+        emissiveIntensity: 0.45,
+        roughness: 0.2,
+      });
+      disposables.geos.push(winGeo);
+      disposables.mats.push(winMat);
+      const porchLight = new THREE.Mesh(winGeo, winMat);
+      porchLight.position.set(hx - vf.rx * side * 3.2, house.position.y + 6.3, hz - vf.rz * side * 3.2);
+      group.add(porchLight);
+      lanternMats.push(winMat);
+    }
+  }
+
+  // --- 5. Delta Lighthouse + Rotating Volumetric Beam ---
+  if (chunk.lighthouse) {
+    const { x: lhX, z: lhZ } = chunk.lighthouse;
+    const lhY = Math.max(2.0, river.getTerrainHeight(lhX, lhZ) - 1.2);
+    const lighthouse = assets.cloneNormalized('world_lighthouse', { height: 42 });
+    if (lighthouse) {
+      lighthouse.position.set(lhX, lhY, lhZ);
+      group.add(lighthouse);
+    }
+    lighthouseBeam = new THREE.Group();
+    lighthouseBeam.position.set(lhX, lhY + 34.5, lhZ);
+    const beamGeo = new THREE.ConeGeometry(16, 130, 16, 1, true);
+    beamGeo.rotateX(Math.PI / 2);
+    beamGeo.translate(0, 0, 65);
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: 0xfff0b8,
+      transparent: true,
+      opacity: 0.14,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
     });
+    const coreGeo = new THREE.SphereGeometry(2.1, 10, 10);
+    const coreMat = new THREE.MeshBasicMaterial({ color: 0xfff4cf });
+    disposables.geos.push(beamGeo, coreGeo);
+    disposables.mats.push(beamMat, coreMat);
+
+    const cone1 = new THREE.Mesh(beamGeo, beamMat);
+    const cone2 = new THREE.Mesh(beamGeo, beamMat);
+    cone2.rotation.y = Math.PI;
+    lighthouseBeam.add(cone1, cone2, new THREE.Mesh(coreGeo, coreMat));
+    if (glowTex) {
+      const lhSpMat = new THREE.SpriteMaterial({
+        map: glowTex,
+        color: 0xfff3c4,
+        transparent: true,
+        opacity: 0.78,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      disposables.mats.push(lhSpMat);
+      const lhGlow = new THREE.Sprite(lhSpMat);
+      lhGlow.scale.setScalar(18);
+      lighthouseBeam.add(lhGlow);
+    }
+    group.add(lighthouseBeam);
+    lighthouseBeam.userData.beamMat = beamMat;
   }
 
-  // --- 4. Stilt River Village + Shoreline Fishing Boats ---
-  for (let i = 0; i < 8; i++) {
-    const vt = 0.385 + i * 0.022;
-    if (Math.abs(vt - river.landmarks.ferryCrossingT) < 0.015) continue;
-    const vf = river.getSampleAt(vt);
-    const side = i % 2 === 0 ? 1 : -1;
-    const house = assets.cloneNormalized('world_stilt_house', { height: 11.8 + rand() * 2.5 });
-    if (!house) continue;
-    const dist = vf.halfWidth + 3.2 + rand() * 4.0;
-    const hx = vf.x + vf.rx * side * dist;
-    const hz = vf.z + vf.rz * side * dist;
-    house.position.set(hx, Math.max(-0.5, river.getTerrainHeight(hx, hz) - 2.6), hz);
-    house.rotation.y = Math.atan2(-vf.rx * side, -vf.rz * side) + (rand() - 0.5) * 0.22;
-    group.add(house);
-
-    const winMat = new THREE.MeshStandardMaterial({
-      color: 0xffd28a,
-      emissive: 0xffa63a,
-      emissiveIntensity: 0.45,
-      roughness: 0.2,
-    });
-    const porchLight = new THREE.Mesh(new THREE.SphereGeometry(0.42, 8, 8), winMat);
-    porchLight.position.set(hx - vf.rx * side * 3.2, house.position.y + 6.3, hz - vf.rz * side * 3.2);
-    group.add(porchLight);
-    lanternMats.push(winMat);
-  }
-
-  // --- 5. Delta Lighthouse + Rotating Volumetric Beam (t = 0.945) ---
-  const lhF = river.getSampleAt(river.landmarks.lighthouseT);
-  const lhX = lhF.x + lhF.rx * (lhF.halfWidth + 10);
-  const lhZ = lhF.z + lhF.rz * (lhF.halfWidth + 10);
-  const lhY = Math.max(2.0, river.getTerrainHeight(lhX, lhZ) - 1.2);
-  const lighthouse = assets.cloneNormalized('world_lighthouse', { height: 42 });
-  if (lighthouse) {
-    lighthouse.position.set(lhX, lhY, lhZ);
-    group.add(lighthouse);
-  }
-  lighthouseBeam = new THREE.Group();
-  lighthouseBeam.position.set(lhX, lhY + 34.5, lhZ);
-  const beamGeo = new THREE.ConeGeometry(16, 130, 18, 1, true);
-  beamGeo.rotateX(Math.PI / 2);
-  beamGeo.translate(0, 0, 65);
-  const beamMat = new THREE.MeshBasicMaterial({
-    color: 0xfff0b8,
-    transparent: true,
-    opacity: 0.14,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-  });
-  const cone1 = new THREE.Mesh(beamGeo, beamMat);
-  const cone2 = new THREE.Mesh(beamGeo, beamMat);
-  cone2.rotation.y = Math.PI;
-  lighthouseBeam.add(cone1, cone2);
-  lighthouseBeam.add(new THREE.Mesh(new THREE.SphereGeometry(2.1, 10, 10), new THREE.MeshBasicMaterial({ color: 0xfff4cf })));
-  if (glowTex) {
-    const lhGlow = new THREE.Sprite(
-      new THREE.SpriteMaterial({ map: glowTex, color: 0xfff3c4, transparent: true, opacity: 0.78, blending: THREE.AdditiveBlending, depthWrite: false })
-    );
-    lhGlow.scale.setScalar(18);
-    lighthouseBeam.add(lhGlow);
-  }
-  group.add(lighthouseBeam);
-  lighthouseBeam.userData.beamMat = beamMat;
-
-  // --- 6. Realistic Padma River Channel Features (Sandbar Chars, Dredgers, Beacon Towers, Fishing Noukas!) ---
+  // --- 6. Realistic Padma River Features (Sandbar Chars, Sand Dredgers, Beacon Towers, Fishing Noukas) ---
   const kashfulTr = [];
   const gorgeOutcrops = [];
 
-  river.boulders.forEach((ob, idx) => {
-    const surfDiameter = ob.radius * 3.4;
+  chunk.obstacles.forEach((ob, idx) => {
+    const surfDiameter = ob.radius * 3.1;
     const collarGeo = new THREE.PlaneGeometry(surfDiameter, surfDiameter);
     collarGeo.rotateX(-Math.PI / 2);
     const collarMat = new THREE.MeshBasicMaterial({
       map: foamTex || null,
       color: 0xf0fbff,
       transparent: true,
-      opacity: ob.kind === 'sandbar' ? 0.52 : 0.38,
+      opacity: ob.kind === 'sandbar' ? 0.50 : 0.36,
       depthWrite: false,
     });
+    disposables.geos.push(collarGeo);
+    disposables.mats.push(collarMat);
     const collar = new THREE.Mesh(collarGeo, collarMat);
     collar.position.set(ob.x, 0.20, ob.z);
     group.add(collar);
     foamRings.push({ mesh: collar, phase: rand() * Math.PI * 2 });
 
     if (ob.kind === 'sandbar') {
-      const charMesh = assets.cloneNormalized('world_sandbar', { width: ob.radius * 2.35, bottomAtZero: false });
+      const charMesh = assets.cloneNormalized('world_sandbar', { width: 12.2, bottomAtZero: false });
       if (charMesh) {
         charMesh.position.set(ob.x, 0.55, ob.z);
         charMesh.rotation.y = ob.yaw;
         group.add(charMesh);
       }
-      // Plant swaying white Kashful tufts right on top of the mid-river Padma Char!
       for (let c = 0; c < 3; c++) {
         const a = (c / 3) * Math.PI * 2 + ob.rotY;
         kashfulTr.push({
-          x: ob.x + Math.cos(a) * 1.6,
+          x: ob.x + Math.cos(a) * 1.8,
           y: 0.72,
-          z: ob.z + Math.sin(a) * 1.6,
+          z: ob.z + Math.sin(a) * 1.8,
           rotY: a,
           scale: 0.85 + rand() * 0.35,
           tint: 0.96,
         });
       }
     } else if (ob.kind === 'dredger') {
-      const dredger = assets.cloneNormalized('world_dredger', { length: 16.0, bottomAtZero: false });
+      const dredger = assets.cloneNormalized('world_dredger', { length: 16.4, bottomAtZero: false });
       if (dredger) {
         dredger.position.set(ob.x, 2.0, ob.z);
         dredger.rotation.y = ob.yaw;
         group.add(dredger);
-        animatedBuoys.push({ obj: dredger, x: ob.x, z: ob.z, rapids: ob.rapids, baseY: 2.0, phase: idx * 1.3 });
+        animatedBuoys.push({ obj: dredger, x: ob.x, z: ob.z, rapids: ob.rapids, baseY: 2.0, phase: idx * 1.3 + chunk.index });
       }
     } else if (ob.kind === 'tower') {
       const tower = assets.cloneNormalized('world_channel_tower', { height: 9.2, bottomAtZero: true });
@@ -393,16 +476,16 @@ export function buildLandmarksAndProps(scene, river, assets) {
         tower.rotation.y = ob.rotY;
         group.add(tower);
         if (glowTex) {
-          const sp = new THREE.Sprite(
-            new THREE.SpriteMaterial({
-              map: glowTex,
-              color: 0xff5722,
-              transparent: true,
-              opacity: 0.82,
-              blending: THREE.AdditiveBlending,
-              depthWrite: false,
-            })
-          );
+          const spMat = new THREE.SpriteMaterial({
+            map: glowTex,
+            color: 0xff5722,
+            transparent: true,
+            opacity: 0.82,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          });
+          disposables.mats.push(spMat);
+          const sp = new THREE.Sprite(spMat);
           sp.position.set(ob.x, 7.6, ob.z);
           sp.scale.setScalar(3.6);
           group.add(sp);
@@ -415,7 +498,7 @@ export function buildLandmarksAndProps(scene, river, assets) {
         nouka.position.set(ob.x, -0.32, ob.z);
         nouka.rotation.y = ob.yaw;
         group.add(nouka);
-        animatedBuoys.push({ obj: nouka, x: ob.x, z: ob.z, rapids: ob.rapids, baseY: -0.32, phase: idx * 1.9 });
+        animatedBuoys.push({ obj: nouka, x: ob.x, z: ob.z, rapids: ob.rapids, baseY: -0.32, phase: idx * 1.9 + chunk.index });
       }
     } else {
       const s = (ob.radius * 2.0) / 4.2;
@@ -433,7 +516,7 @@ export function buildLandmarksAndProps(scene, river, assets) {
   });
 
   if (gorgeOutcrops.length > 0) {
-    const inst = buildChunkedInstancedModel(assets, 'nature_mossy_boulder', gorgeOutcrops, 4.2, {
+    const inst = buildChunkInstancedModel(assets, 'nature_mossy_boulder', gorgeOutcrops, 4.2, disposables, {
       normalizeBy: 'diameter',
       yRatio: 0.72,
       tintRange: true,
@@ -441,7 +524,7 @@ export function buildLandmarksAndProps(scene, river, assets) {
     if (inst) group.add(inst);
   }
 
-  // --- 7. Authentic Tropical Bengal River Flora ---
+  // --- 7. Chunk Bank Flora (Instanced per chunk -> zero draw-call bloat even after 100km!) ---
   const heroPalmTr = [];
   const heroWillowTr = [];
   const palmTr = [];
@@ -454,28 +537,28 @@ export function buildLandmarksAndProps(scene, river, assets) {
   const bushTr = [];
   const lilyTr = [];
 
-  for (let i = 0; i < 310; i++) {
-    const t = 0.015 + rand() * 0.965;
-    const f = river.getSampleAt(t);
+  const chunkSpan = chunk.zStart - chunk.zEnd;
+  for (let i = 0; i < 102; i++) {
+    const u = 0.02 + rand() * 0.96;
+    const wz = chunk.zStart - u * chunkSpan;
+    const f = river.getSampleAtZ(wz);
     const side = rand() > 0.5 ? 1 : -1;
-    const dist = f.halfWidth + 7.5 + Math.pow(rand(), 1.2) * 72;
+    const dist = f.halfWidth + 8.0 + Math.pow(rand(), 1.2) * 68;
     const x = f.x + f.rx * side * dist;
     const z = f.z + f.rz * side * dist;
 
-    if (Math.abs(t - river.landmarks.startT) < 0.032 && dist < f.halfWidth + 24) continue;
-    if (Math.abs(t - river.landmarks.ferryCrossingT) < 0.025 && dist < f.halfWidth + 24) continue;
-    if (Math.abs(t - 0.825) < 0.02 && dist < f.halfWidth + 22) continue;
-    if (Math.abs(t - river.landmarks.stoneBridgeT) < 0.018 && dist < f.halfWidth + 24) continue;
-    if (Math.abs(t - river.landmarks.suspensionBridgeT) < 0.022 && dist < f.halfWidth + 32) continue;
+    if (chunk.index === 0 && u < 0.20 && dist < f.halfWidth + 24) continue;
+    if (chunk.bridges.some((br) => Math.abs(br.z - wz) < 38 && dist < f.halfWidth + 32)) continue;
+    if (chunk.ghats.some((gh) => Math.hypot(x - gh.x, z - gh.z) < 22)) continue;
 
     const h = river.getTerrainHeight(x, z);
     const slope = river.getTerrainSlope(x, z);
-    if (h < 1.1 || h > 36 || slope > 0.72) continue;
+    if (h < 1.1 || h > 34 || slope > 0.56) continue;
 
     const scale = 0.78 + rand() * 0.62;
     const tr = {
       x,
-      y: h - 1.45,
+      y: h - 1.85 - slope * 2.4,
       z,
       rotY: rand() * Math.PI * 2,
       scale,
@@ -485,17 +568,17 @@ export function buildLandmarksAndProps(scene, river, assets) {
     };
 
     const nearShore = dist < f.halfWidth + 22;
-    if (nearShore && heroPalmTr.length < 26 && rand() < 0.16) {
+    if (nearShore && heroPalmTr.length < 10 && rand() < 0.16) {
       heroPalmTr.push(tr);
-    } else if (nearShore && slope < 0.42 && heroWillowTr.length < 18 && rand() < 0.14) {
+    } else if (nearShore && slope < 0.42 && heroWillowTr.length < 7 && rand() < 0.14) {
       heroWillowTr.push(tr);
-    } else if (f.biome === 0) {
+    } else if (chunk.biome === 0) {
       const r = rand();
       if (r < 0.36) tropicalTr.push(tr);
       else if (r < 0.64) bambooTr.push({ ...tr, scale: scale * 1.15 });
       else if (r < 0.84) palm1Tr.push(tr);
       else willowTr.push(tr);
-    } else if (f.biome === 1) {
+    } else if (chunk.biome === 1) {
       const r = rand();
       if (r < 0.34) palmTr.push(tr);
       else if (r < 0.62) bambooTr.push({ ...tr, scale: scale * 1.2 });
@@ -510,14 +593,15 @@ export function buildLandmarksAndProps(scene, river, assets) {
     }
   }
 
-  for (let i = 0; i < 175; i++) {
-    const t = 0.065 + rand() * 0.89;
-    if (Math.abs(t - river.landmarks.ferryCrossingT) < 0.022) continue;
-    const f = river.getSampleAt(t);
+  for (let i = 0; i < 54; i++) {
+    const u = 0.04 + rand() * 0.92;
+    const wz = chunk.zStart - u * chunkSpan;
+    const f = river.getSampleAtZ(wz);
     const side = rand() > 0.5 ? 1 : -1;
-    const dist = f.halfWidth + 2.8 + rand() * 11.5;
+    const dist = f.halfWidth + 3.0 + rand() * 11.5;
     const x = f.x + f.rx * side * dist;
     const z = f.z + f.rz * side * dist;
+    if (chunk.ghats.some((gh) => Math.hypot(x - gh.x, z - gh.z) < 16)) continue;
     const h = river.getTerrainHeight(x, z);
     const slope = river.getTerrainSlope(x, z);
     if (h < 0.35 || h > 5.5 || slope > 0.55) continue;
@@ -531,10 +615,10 @@ export function buildLandmarksAndProps(scene, river, assets) {
     });
   }
 
-  for (let i = 0; i < 110; i++) {
-    const t = 0.03 + rand() * 0.94;
-    if (Math.abs(t - river.landmarks.startT) < 0.028) continue;
-    const f = river.getSampleAt(t);
+  for (let i = 0; i < 36; i++) {
+    const u = 0.05 + rand() * 0.90;
+    const wz = chunk.zStart - u * chunkSpan;
+    const f = river.getSampleAtZ(wz);
     const side = rand() > 0.5 ? 1 : -1;
     const dist = f.halfWidth + 5.5 + rand() * 15;
     const x = f.x + f.rx * side * dist;
@@ -559,7 +643,7 @@ export function buildLandmarksAndProps(scene, river, assets) {
     ['nature_bamboo', bambooTr, 11.5],
     ['nature_kashful', kashfulTr, 3.2],
   ].forEach(([key, arr, ht]) => {
-    const inst = buildChunkedInstancedModel(assets, key, arr, ht, { tintRange: true });
+    const inst = buildChunkInstancedModel(assets, key, arr, ht, disposables, { tintRange: true });
     if (inst) group.add(inst);
   });
 
@@ -569,14 +653,14 @@ export function buildLandmarksAndProps(scene, river, assets) {
     ['nature_fern2', fern2Tr, 2.4],
     ['nature_bush', bushTr, 2.3],
   ].forEach(([key, arr, ht]) => {
-    const inst = buildChunkedInstancedModel(assets, key, arr, ht, { tintRange: true });
+    const inst = buildChunkInstancedModel(assets, key, arr, ht, disposables, { tintRange: true });
     if (inst) detailFloraGroup.add(inst);
   });
 
-  for (let i = 0; i < 60; i++) {
-    const t = 0.04 + rand() * 0.88;
-    const f = river.getSampleAt(t);
-    if (f.rapids > 0.46) continue;
+  for (let i = 0; i < 20; i++) {
+    const u = 0.06 + rand() * 0.88;
+    const f = river.getSampleAtZ(chunk.zStart - u * chunkSpan);
+    if (f.rapids > 0.48) continue;
     const side = rand() > 0.5 ? 1 : -1;
     const lat = side * (0.76 + rand() * 0.16) * f.halfWidth;
     lilyTr.push({
@@ -587,32 +671,32 @@ export function buildLandmarksAndProps(scene, river, assets) {
       scale: 0.82 + rand() * 0.65,
     });
   }
-  const lilyInst = buildChunkedInstancedModel(assets, 'nature_lilypad', lilyTr, 0.36);
+  const lilyInst = buildChunkInstancedModel(assets, 'nature_lilypad', lilyTr, 0.36, disposables);
   if (lilyInst) detailFloraGroup.add(lilyInst);
 
   // --- 8. Swirling Foam Whirlpools ---
-  river.whirlpools.forEach((w) => {
+  chunk.whirlpools.forEach((w) => {
     const wg = new THREE.Group();
     wg.position.set(w.x, 0.26, w.z);
     if (whirlTex) {
-      const plane = new THREE.Mesh(
-        new THREE.PlaneGeometry(w.radius * 2.15, w.radius * 2.15).rotateX(-Math.PI / 2),
-        new THREE.MeshBasicMaterial({
-          map: whirlTex,
-          transparent: true,
-          opacity: 0.85,
-          depthWrite: false,
-          side: THREE.DoubleSide,
-        })
-      );
-      wg.add(plane);
+      const wGeo = new THREE.PlaneGeometry(w.radius * 2.15, w.radius * 2.15).rotateX(-Math.PI / 2);
+      const wMat = new THREE.MeshBasicMaterial({
+        map: whirlTex,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      disposables.geos.push(wGeo);
+      disposables.mats.push(wMat);
+      wg.add(new THREE.Mesh(wGeo, wMat));
     }
     group.add(wg);
     whirlpoolMeshes.push({ group: wg, data: w });
   });
 
-  // --- 9. Catamaran Hydro-Slalom Jump Ramps ---
-  river.ramps.forEach((r) => {
+  // --- 9. Catamaran Stunt Jump Ramps ---
+  chunk.ramps.forEach((r) => {
     const rampMesh = assets.cloneNormalized('world_jump_ramp', { length: r.length, bottomAtZero: false });
     if (rampMesh) {
       rampMesh.position.set(r.x, r.peakHeight * 0.38, r.z);
@@ -621,8 +705,8 @@ export function buildLandmarksAndProps(scene, river, assets) {
     }
   });
 
-  // --- 10. 16 PBR Buoy-Framed Checkpoint Gates ---
-  river.gates.forEach((g) => {
+  // --- 10. Buoy-Framed Checkpoint Gates (with solid buoys!) ---
+  chunk.gates.forEach((g) => {
     const gg = new THREE.Group();
     gg.position.set(g.x, 0, g.z);
     gg.rotation.y = g.yaw;
@@ -636,9 +720,13 @@ export function buildLandmarksAndProps(scene, river, assets) {
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
     });
+    disposables.mats.push(beaconMat);
+
+    const bCylGeo = new THREE.CylinderGeometry(g.isFinish ? 0.52 : 0.36, g.isFinish ? 0.72 : 0.52, 32, 10, 1, true);
+    disposables.geos.push(bCylGeo);
 
     [-1, 1].forEach((side) => {
-      const buoy = buildGateBuoy(assets, g.isFinish, glowTex);
+      const buoy = buildGateBuoy(assets, g.isFinish, glowTex, disposables);
       buoy.position.set(side * g.halfSpan, 0.0, 0);
       gg.add(buoy);
       animatedBuoys.push({
@@ -650,15 +738,13 @@ export function buildLandmarksAndProps(scene, river, assets) {
         phase: g.index + side,
       });
 
-      const bCyl = new THREE.Mesh(
-        new THREE.CylinderGeometry(g.isFinish ? 0.52 : 0.36, g.isFinish ? 0.72 : 0.52, 32, 10, 1, true),
-        beaconMat
-      );
+      const bCyl = new THREE.Mesh(bCylGeo, beaconMat);
       bCyl.position.set(side * g.halfSpan, 16, 0);
       gg.add(bCyl);
       beaconMeshes.push(bCyl);
     });
 
+    const archGeo = new THREE.TorusGeometry(g.halfSpan, g.isFinish ? 0.58 : 0.38, 10, 28, Math.PI);
     const archMat = new THREE.MeshBasicMaterial({
       color: g.isFinish ? 0xf59e0b : 0x22d3ee,
       transparent: true,
@@ -666,16 +752,21 @@ export function buildLandmarksAndProps(scene, river, assets) {
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    const arch = new THREE.Mesh(new THREE.TorusGeometry(g.halfSpan, g.isFinish ? 0.58 : 0.38, 10, 32, Math.PI), archMat);
+    disposables.geos.push(archGeo);
+    disposables.mats.push(archMat);
+    const arch = new THREE.Mesh(archGeo, archMat);
     arch.position.y = 0.85;
     gg.add(arch);
 
+    const chevGeo = new THREE.ConeGeometry(1.45, 2.9, 4);
     const chevronMat = new THREE.MeshBasicMaterial({
       color: g.isFinish ? 0xfbbf24 : 0x22d3ee,
       transparent: true,
       opacity: 0.90,
     });
-    const chevron = new THREE.Mesh(new THREE.ConeGeometry(1.45, 2.9, 4), chevronMat);
+    disposables.geos.push(chevGeo);
+    disposables.mats.push(chevronMat);
+    const chevron = new THREE.Mesh(chevGeo, chevronMat);
     chevron.rotation.x = Math.PI;
     chevron.position.y = g.halfSpan + 3.4;
     gg.add(chevron);
@@ -692,10 +783,12 @@ export function buildLandmarksAndProps(scene, river, assets) {
         }
       }
       const bTex = new THREE.CanvasTexture(canvas);
-      const banner = new THREE.Mesh(
-        new THREE.PlaneGeometry(g.halfSpan * 2, 3.0),
-        new THREE.MeshBasicMaterial({ map: bTex, side: THREE.DoubleSide })
-      );
+      const banGeo = new THREE.PlaneGeometry(g.halfSpan * 2, 3.0);
+      const banMat = new THREE.MeshBasicMaterial({ map: bTex, side: THREE.DoubleSide });
+      disposables.texs.push(bTex);
+      disposables.geos.push(banGeo);
+      disposables.mats.push(banMat);
+      const banner = new THREE.Mesh(banGeo, banMat);
       banner.position.y = 8.4;
       gg.add(banner);
     }
@@ -704,63 +797,39 @@ export function buildLandmarksAndProps(scene, river, assets) {
     gateVisuals.push({ group: gg, arch, archMat, beaconMeshes, beaconMat, chevron, chevronMat, data: g });
   });
 
-  // --- 11. Real 3D Marine Pickups (Gold Medallions, Fuel Cans, Lifebuoys & Hydro-Nitro Pods!) ---
-  const spawnPickup = (type, x, z, rapids, value = 1) => {
-    const mesh = buildPickupMesh(type, assets);
-    if (!mesh) return;
+  // --- 11. 3D Marine Pickups & Boost Rings ---
+  const haloGeo = new THREE.RingGeometry(1.45, 2.0, 16).rotateX(-Math.PI / 2);
+  disposables.geos.push(haloGeo);
+
+  for (const p of chunk.pickups) {
+    const mesh = buildPickupMesh(p.type, assets);
+    if (!mesh) continue;
     const pg = new THREE.Group();
-    pg.position.set(x, 1.5, z);
+    pg.position.set(p.x, 1.5, p.z);
     pg.add(mesh);
 
-    const col = type === 'coin' ? 0xfbbf24 : type === 'fuel' ? 0xef4444 : type === 'repair' ? 0x22c55e : 0x22d3ee;
-    const halo = new THREE.Mesh(
-      new THREE.RingGeometry(1.45, 2.0, 18).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.65, depthWrite: false, side: THREE.DoubleSide })
-    );
+    const col = p.type === 'coin' ? 0xfbbf24 : p.type === 'fuel' ? 0xef4444 : p.type === 'repair' ? 0x22c55e : 0x22d3ee;
+    const hMat = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.65, depthWrite: false, side: THREE.DoubleSide });
+    disposables.mats.push(hMat);
+    const halo = new THREE.Mesh(haloGeo, hMat);
     halo.position.y = -1.18;
     pg.add(halo);
 
     group.add(pg);
-    pickups.push({ type, x, z, rapids, value, group: pg, mesh, collected: false, phase: rand() * Math.PI * 2 });
-  };
-
-  for (let i = 0; i < 40; i++) {
-    const t = 0.08 + (i / 40) * 0.86;
-    const f = river.getSampleAt(t);
-    const waveLat = Math.sin(t * Math.PI * 10) * 0.34 * f.halfWidth;
-    spawnPickup('coin', f.x + f.rx * waveLat, f.z + f.rz * waveLat, f.rapids, 10);
-  }
-  for (let i = 0; i < 12; i++) {
-    const t = 0.14 + (i / 12) * 0.76;
-    const f = river.getSampleAt(t);
-    const lat = (i % 2 === 0 ? -0.32 : 0.32) * f.halfWidth;
-    spawnPickup(i % 3 === 1 ? 'repair' : 'fuel', f.x + f.rx * lat, f.z + f.rz * lat, f.rapids, 42);
-  }
-  for (let i = 0; i < 7; i++) {
-    const t = 0.18 + i * 0.115;
-    const f = river.getSampleAt(t);
-    const lat = (i % 2 === 0 ? 0.16 : -0.18) * f.halfWidth;
-    spawnPickup('nitro', f.x + f.rx * lat, f.z + f.rz * lat, f.rapids, 50);
+    pickups.push({ ...p, group: pg, mesh, collected: false, phase: rand() * Math.PI * 2 });
   }
 
-  [0.125, 0.26, 0.43, 0.59, 0.74, 0.845].forEach((t, idx) => {
-    const f = river.getSampleAt(t);
-    const lat = (idx % 2 === 0 ? -0.14 : 0.16) * f.halfWidth;
-    const x = f.x + f.rx * lat;
-    const z = f.z + f.rz * lat;
-    const ringMesh = new THREE.Mesh(
-      new THREE.TorusGeometry(4.4, 0.36, 10, 26),
-      new THREE.MeshBasicMaterial({ color: 0x00f0ff, transparent: true, opacity: 0.82 })
-    );
-    ringMesh.position.set(x, 3.2, z);
-    ringMesh.rotation.y = Math.atan2(f.tx, f.tz);
+  const ringGeo = new THREE.TorusGeometry(4.4, 0.36, 10, 24);
+  disposables.geos.push(ringGeo);
+  for (const br of chunk.boostRings) {
+    const rMat = new THREE.MeshBasicMaterial({ color: 0x00f0ff, transparent: true, opacity: 0.82 });
+    disposables.mats.push(rMat);
+    const ringMesh = new THREE.Mesh(ringGeo, rMat);
+    ringMesh.position.set(br.x, 3.2, br.z);
+    ringMesh.rotation.y = br.yaw;
     group.add(ringMesh);
-    boostRings.push({ x, z, radius: 5.4, mesh: ringMesh, cooldown: 0 });
-  });
-
-  const setQualityTier = (tier) => {
-    detailFloraGroup.visible = tier !== 'low';
-  };
+    boostRings.push({ ...br, mesh: ringMesh, cooldown: 0 });
+  }
 
   const update = (time, dt, nextGateIdx, weather, waveScale, playerZ = 0) => {
     if (lighthouseBeam) {
@@ -768,19 +837,19 @@ export function buildLandmarksAndProps(scene, river, assets) {
       lighthouseBeam.userData.beamMat.opacity = Math.min(0.45, 0.06 + weather.lanternGlow * 0.12);
     }
 
-    lanternMats.forEach((m) => {
+    for (const m of lanternMats) {
       if (m.emissiveIntensity !== undefined) m.emissiveIntensity = weather.lanternGlow;
-    });
-    lanternSprites.forEach((sp) => {
+    }
+    for (const sp of lanternSprites) {
       sp.material.opacity = Math.min(0.95, 0.22 + weather.lanternGlow * 0.26);
-    });
+    }
 
     for (const b of animatedBuoys) {
       if (Math.abs(b.z - playerZ) > 360) continue;
       const wh = evaluateRiverWave(b.x, b.z, time, b.rapids, waveScale);
       b.obj.position.y = b.baseY + wh;
-      b.obj.rotation.z = Math.sin(time * 2.0 + b.phase) * 0.065;
-      b.obj.rotation.x = Math.cos(time * 1.6 + b.phase) * 0.05;
+      b.obj.rotation.z = Math.sin(time * 2.0 + b.phase) * 0.06;
+      b.obj.rotation.x = Math.cos(time * 1.6 + b.phase) * 0.045;
     }
 
     for (const r of foamRings) {
@@ -798,83 +867,49 @@ export function buildLandmarksAndProps(scene, river, assets) {
         gv.archMat.color.setHex(gv.data.isFinish ? 0xfbbf24 : 0x22d3ee);
         gv.archMat.opacity = 0.74 + Math.sin(time * 5.5) * 0.18;
         gv.beaconMat.opacity = 0.26 + Math.sin(time * 5.5) * 0.08;
-        gv.beaconMeshes.forEach((bm) => (bm.visible = true));
         gv.chevron.visible = true;
-        gv.chevron.position.y = gv.data.halfSpan + 3.4 + Math.sin(time * 4.5) * 0.9;
-        gv.chevron.rotation.y = time * 1.8;
+        gv.chevron.position.y = gv.data.halfSpan + 3.4 + Math.sin(time * 5.0) * 1.05;
+        gv.chevron.rotation.y = time * 2.8;
       } else if (idx < nextGateIdx) {
         gv.archMat.color.setHex(0x22c55e);
         gv.archMat.opacity = 0.16;
-        gv.beaconMeshes.forEach((bm) => (bm.visible = false));
+        gv.beaconMat.opacity = 0.05;
         gv.chevron.visible = false;
       } else {
-        gv.archMat.color.setHex(gv.data.isFinish ? 0xfbbf24 : 0x94a3b8);
-        gv.archMat.opacity = 0.24;
-        const showNext = idx === nextGateIdx + 1;
-        gv.beaconMeshes.forEach((bm) => (bm.visible = showNext));
-        gv.beaconMat.opacity = 0.10;
+        gv.archMat.color.setHex(gv.data.isFinish ? 0xf59e0b : 0x38bdf8);
+        gv.archMat.opacity = idx === nextGateIdx + 1 ? 0.42 : 0.22;
+        gv.beaconMat.opacity = idx === nextGateIdx + 1 ? 0.16 : 0.08;
         gv.chevron.visible = false;
       }
     }
 
     for (const p of pickups) {
       if (p.collected || Math.abs(p.z - playerZ) > 300) continue;
-      p.mesh.rotation.y += dt * (p.type === 'coin' ? 2.6 : 1.4);
-      const wh = evaluateRiverWave(p.x, p.z, time, p.rapids, waveScale);
-      p.group.position.y = 1.4 + wh + Math.sin(time * 3.0 + p.phase) * 0.30;
+      p.mesh.rotation.y += dt * (p.type === 'coin' ? 2.5 : 1.5);
+      p.group.position.y = 1.45 + Math.sin(time * 3.0 + p.phase) * 0.34;
     }
 
     for (const br of boostRings) {
-      br.mesh.rotation.z += dt * 2.1;
       if (br.cooldown > 0) br.cooldown -= dt;
+      if (Math.abs(br.z - playerZ) > 320) continue;
+      br.mesh.rotation.z += dt * 1.6;
+      const sc = 1.0 + Math.sin(time * 4.5) * 0.05;
+      br.mesh.scale.setScalar(sc);
     }
   };
 
-  const resetPickups = () => {
-    for (const p of pickups) {
-      p.collected = false;
-      p.group.visible = true;
-    }
-    for (const br of boostRings) br.cooldown = 0;
+  const dispose = () => {
+    for (const g of disposables.geos) g.dispose();
+    for (const m of disposables.mats) m.dispose();
+    for (const t of disposables.texs) t.dispose();
   };
 
-  return { group, pickups, boostRings, update, resetPickups, setQualityTier };
-}
-
-function _createLanternPost(lanternMats, lanternSprites, glowTex) {
-  const post = new THREE.Group();
-  const pole = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.12, 0.18, 4.8, 8),
-    new THREE.MeshStandardMaterial({ color: 0x26292e, roughness: 0.65, metalness: 0.6 })
-  );
-  pole.position.y = 2.4;
-  post.add(pole);
-
-  const bulbMat = new THREE.MeshStandardMaterial({
-    color: 0xffdf9a,
-    emissive: 0xffb347,
-    emissiveIntensity: 0.7,
-  });
-  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.38, 8, 8), bulbMat);
-  bulb.position.y = 4.9;
-  post.add(bulb);
-  lanternMats.push(bulbMat);
-
-  if (glowTex) {
-    const sp = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: glowTex,
-        color: 0xffc86b,
-        transparent: true,
-        opacity: 0.55,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    sp.position.y = 4.9;
-    sp.scale.setScalar(4.8);
-    post.add(sp);
-    lanternSprites.push(sp);
-  }
-  return post;
+  return {
+    group,
+    detailFloraGroup,
+    pickups,
+    boostRings,
+    update,
+    dispose,
+  };
 }

@@ -16,14 +16,14 @@ export const BOAT_CATALOG = [
     maxSpeed: 56,
     accel: 37,
     reverseSpeed: 15,
-    turnRate: 2.34,
-    steerResponse: 12.2,     // crisp immediate Left/Right & aero yoke response
-    lowSpeedPivot: 0.26,
-    highSpeedTurnKeep: 0.85, // holds high cornering speed on plane
-    lateralGrip: 4.6,        // exciting slight tail-out hydro-drift
-    bankFactor: 0.14,        // flat tunnel-hull cornering
-    pitchFactor: 0.82,
-    stability: 0.78,
+    turnRate: 1.82,
+    steerResponse: 6.4,      // velvety progressive turn-in (zero jarring horizon snap!)
+    lowSpeedPivot: 0.28,
+    highSpeedTurnKeep: 0.87, // holds high cornering speed on plane
+    lateralGrip: 4.8,        // smooth controlled hydro-carve
+    bankFactor: 0.11,        // calm flat tunnel-hull cornering
+    pitchFactor: 0.78,
+    stability: 0.82,
     roughWaterDrag: 0.10,    // sensitive to heavy storm chop
     maxHull: 115,
     fuelBurn: 0.82,
@@ -42,8 +42,8 @@ export const BOAT_CATALOG = [
       style: 'racing',
       steerAxis: 'z',
       steerRatio: 1.05,
-      horizonLock: 0.38,
-      leanAmount: 0.08,
+      horizonLock: 0.82,
+      leanAmount: 0.04,
     },
     stats: { speed: 98, handling: 86, stability: 74, hull: 72, fuel: 76 },
   },
@@ -58,18 +58,18 @@ export const BOAT_CATALOG = [
     collisionRadius: 1.25,
     hasSiren: false,
     enginePitch: 1.52,
-    // Hydrodynamics: Water-jet superbike — instant snap acceleration, leans sharply into turns, threads tight gaps!
+    // Hydrodynamics: Water-jet superbike — agile smooth carving through tight gaps
     maxSpeed: 52,
     accel: 43,
     reverseSpeed: 14,
-    turnRate: 3.28,
-    steerResponse: 15.0,
+    turnRate: 2.26,
+    steerResponse: 7.6,
     lowSpeedPivot: 0.40,
     highSpeedTurnKeep: 0.92,
     lateralGrip: 6.8,        // biting water-jet carve
-    bankFactor: 0.35,        // dramatic motorcycle-style lean into corners!
-    pitchFactor: 1.08,
-    stability: 0.74,
+    bankFactor: 0.21,        // sporty jet-ski lean without horizon dizziness!
+    pitchFactor: 0.96,
+    stability: 0.78,
     roughWaterDrag: 0.06,
     maxHull: 100,
     fuelBurn: 0.66,
@@ -88,8 +88,8 @@ export const BOAT_CATALOG = [
       style: 'aquajet',
       steerAxis: 'y',        // watercraft handlebars turn left/right around Y stem!
       steerRatio: 0.52,
-      horizonLock: 0.22,     // rider leans WITH the jet-ski!
-      leanAmount: 0.15,
+      horizonLock: 0.76,     // keeps horizon steady for eye comfort while handlebars lean!
+      leanAmount: 0.06,
     },
     stats: { speed: 93, handling: 99, stability: 70, hull: 66, fuel: 84 },
   },
@@ -108,14 +108,14 @@ export const BOAT_CATALOG = [
     maxSpeed: 48,
     accel: 31,
     reverseSpeed: 15,
-    turnRate: 2.46,
-    steerResponse: 11.4,
+    turnRate: 1.88,
+    steerResponse: 6.2,
     lowSpeedPivot: 0.28,
-    highSpeedTurnKeep: 0.88,
-    lateralGrip: 5.7,
-    bankFactor: 0.22,
-    pitchFactor: 0.90,
-    stability: 0.88,
+    highSpeedTurnKeep: 0.89,
+    lateralGrip: 5.8,
+    bankFactor: 0.15,
+    pitchFactor: 0.84,
+    stability: 0.90,
     roughWaterDrag: 0.05,
     maxHull: 135,
     fuelBurn: 0.68,
@@ -134,8 +134,8 @@ export const BOAT_CATALOG = [
       style: 'classic',
       steerAxis: 'z',
       steerRatio: 1.35,
-      horizonLock: 0.45,
-      leanAmount: 0.07,
+      horizonLock: 0.84,
+      leanAmount: 0.04,
     },
     stats: { speed: 85, handling: 88, stability: 88, hull: 85, fuel: 84 },
   },
@@ -150,18 +150,18 @@ export const BOAT_CATALOG = [
     collisionRadius: 1.62,
     hasSiren: false,
     enginePitch: 1.15,
-    // Hydrodynamics: Nimble outboard runner — punchy midrange & crisp slalom response
+    // Hydrodynamics: Nimble outboard runner — punchy midrange & smooth slalom response
     maxSpeed: 50,
     accel: 35,
     reverseSpeed: 15,
-    turnRate: 2.76,
-    steerResponse: 12.6,
+    turnRate: 2.04,
+    steerResponse: 6.8,
     lowSpeedPivot: 0.32,
     highSpeedTurnKeep: 0.90,
-    lateralGrip: 5.9,
-    bankFactor: 0.24,
-    pitchFactor: 0.94,
-    stability: 0.85,
+    lateralGrip: 6.0,
+    bankFactor: 0.16,
+    pitchFactor: 0.88,
+    stability: 0.86,
     roughWaterDrag: 0.06,
     maxHull: 122,
     fuelBurn: 0.62,
@@ -180,8 +180,8 @@ export const BOAT_CATALOG = [
       style: 'sport',
       steerAxis: 'z',
       steerRatio: 1.22,
-      horizonLock: 0.42,
-      leanAmount: 0.09,
+      horizonLock: 0.82,
+      leanAmount: 0.045,
     },
     stats: { speed: 90, handling: 94, stability: 84, hull: 80, fuel: 90 },
   },
@@ -196,17 +196,17 @@ export const BOAT_CATALOG = [
     collisionRadius: 2.12,
     hasSiren: true,
     enginePitch: 0.76,
-    // Hydrodynamics: Heavy armored patrol RIB — unstoppable in storms/whirlpools, confident helm authority
+    // Hydrodynamics: Heavy armored patrol RIB — unstoppable in storms/whirlpools, calm hydraulic helm
     maxSpeed: 45,
     accel: 28,
     reverseSpeed: 16,
-    turnRate: 2.14,
-    steerResponse: 10.6,
+    turnRate: 1.68,
+    steerResponse: 5.6,
     lowSpeedPivot: 0.34,     // twin-engine differential low-speed authority
-    highSpeedTurnKeep: 0.86,
-    lateralGrip: 6.2,
-    bankFactor: 0.16,
-    pitchFactor: 0.66,
+    highSpeedTurnKeep: 0.87,
+    lateralGrip: 6.3,
+    bankFactor: 0.11,
+    pitchFactor: 0.64,
     stability: 0.97,
     roughWaterDrag: 0.01,    // plows straight through storm waves & rapids!
     whirlpoolResist: 0.45,
@@ -228,8 +228,8 @@ export const BOAT_CATALOG = [
       style: 'patrol',
       steerAxis: 'z',
       steerRatio: 1.40,
-      horizonLock: 0.52,
-      leanAmount: 0.05,
+      horizonLock: 0.88,
+      leanAmount: 0.03,
     },
     stats: { speed: 80, handling: 79, stability: 97, hull: 99, fuel: 87 },
   },
@@ -244,18 +244,18 @@ export const BOAT_CATALOG = [
     collisionRadius: 1.68,
     hasSiren: false,
     enginePitch: 0.58,
-    // Hydrodynamics: Heritage Padma wooden Sampan — shallow draft, effortless tight rudder-tiller pivot, huge fuel range
+    // Hydrodynamics: Heritage Padma wooden Sampan — shallow draft, effortless smooth rudder-tiller sweep
     maxSpeed: 41,
     accel: 27,
     reverseSpeed: 13,
-    turnRate: 2.98,
-    steerResponse: 11.6,     // responsive wooden rudder-tiller sweep
+    turnRate: 2.12,
+    steerResponse: 6.2,      // smooth fluid wooden rudder-tiller sweep
     lowSpeedPivot: 0.44,     // oars + rudder turn gracefully even at low speed
     highSpeedTurnKeep: 0.91,
-    lateralGrip: 4.9,
-    bankFactor: 0.19,
-    pitchFactor: 0.80,
-    stability: 0.92,
+    lateralGrip: 5.0,
+    bankFactor: 0.13,
+    pitchFactor: 0.76,
+    stability: 0.93,
     roughWaterDrag: 0.03,
     whirlpoolResist: 0.30,
     maxHull: 148,
@@ -276,8 +276,8 @@ export const BOAT_CATALOG = [
       style: 'wooden',
       steerAxis: 'y',        // wooden rudder tiller (হাল) swings horizontally around Y!
       steerRatio: -0.46,     // pushing tiller port/starboard turns rudder naturally
-      horizonLock: 0.48,
-      leanAmount: 0.07,
+      horizonLock: 0.86,
+      leanAmount: 0.035,
     },
     stats: { speed: 74, handling: 95, stability: 92, hull: 88, fuel: 99 },
   },

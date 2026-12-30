@@ -9,10 +9,8 @@ export class HudManager {
     this.rCtx = this.radarCanvas.getContext('2d');
     this.bannerTimer = 0;
     this.radarTick = 0;
+    this.mapScale = 0.23;
     this._domCache = {};
-
-    // Pre-bake river course onto an offscreen canvas ONCE at boot (cuts radar CPU by 95%!)
-    this._bakeRiverMinimapCache();
 
     this.el = {
       loading: document.getElementById('loading-screen'),
@@ -97,67 +95,6 @@ export class HudManager {
     if (this._domCache[key] !== s) {
       this._domCache[key] = s;
       el.textContent = s;
-    }
-  }
-
-  _bakeRiverMinimapCache() {
-    const scale = 0.24;
-    const { minX, maxX, minZ, maxZ } = this.river.bounds;
-    const pad = 120;
-    this.mapOriginX = minX - pad;
-    this.mapOriginZ = minZ - pad;
-    this.mapScale = scale;
-    const cw = Math.ceil((maxX - minX + pad * 2) * scale);
-    const ch = Math.ceil((maxZ - minZ + pad * 2) * scale);
-
-    this.mapCanvas = document.createElement('canvas');
-    this.mapCanvas.width = cw;
-    this.mapCanvas.height = ch;
-    const ctx = this.mapCanvas.getContext('2d');
-
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    for (let i = 0; i <= this.river.sampleCount; i += 2) {
-      const s = this.river.samples[i];
-      const px = (s.x - this.mapOriginX) * scale;
-      const py = (s.z - this.mapOriginZ) * scale;
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    }
-    ctx.strokeStyle = 'rgba(34, 211, 238, 0.25)';
-    ctx.lineWidth = 22;
-    ctx.stroke();
-
-    ctx.strokeStyle = 'rgba(14, 116, 144, 0.78)';
-    ctx.lineWidth = 15;
-    ctx.stroke();
-
-    for (const w of this.river.whirlpools) {
-      const px = (w.x - this.mapOriginX) * scale;
-      const py = (w.z - this.mapOriginZ) * scale;
-      ctx.strokeStyle = 'rgba(125, 211, 252, 0.72)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(px, py, w.radius * scale, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    // Pre-bake Padma Sandbar Chars, Sand Dredgers & Channel Beacon Towers onto minimap!
-    for (const hz of this.river.boulders) {
-      const px = (hz.x - this.mapOriginX) * scale;
-      const py = (hz.z - this.mapOriginZ) * scale;
-      if (hz.kind === 'sandbar') {
-        ctx.fillStyle = 'rgba(251, 191, 36, 0.78)';
-        ctx.beginPath();
-        ctx.arc(px, py, Math.max(2.2, hz.radius * scale * 0.9), 0, Math.PI * 2);
-        ctx.fill();
-      } else if (hz.kind === 'dredger' || hz.kind === 'tower') {
-        ctx.fillStyle = hz.kind === 'dredger' ? 'rgba(249, 115, 22, 0.85)' : 'rgba(56, 189, 248, 0.85)';
-        ctx.beginPath();
-        ctx.arc(px, py, 2.0, 0, Math.PI * 2);
-        ctx.fill();
-      }
     }
   }
 
@@ -513,7 +450,10 @@ export class HudManager {
       this.el.valBoost.textContent = `${boostPct}%`;
     }
 
-    this._setText(this.el.gate, 'gate', `${String(Math.min(16, gameState.nextGate + 1)).padStart(2, '0')} / 16`);
+    const gateLabel = gameState.infinite
+      ? `#${String(gameState.nextGate + 1).padStart(2, '0')} · ∞`
+      : `${String(Math.min(16, gameState.nextGate + 1)).padStart(2, '0')} / 16`;
+    this._setText(this.el.gate, 'gate', gateLabel);
     this._setText(this.el.score, 'score', Math.round(gameState.score));
     this._setText(this.el.coins, 'coins', gameState.coins);
     this._setText(this.el.pos, 'pos', `${gameState.rank} / 4`);
@@ -524,18 +464,19 @@ export class HudManager {
     const card = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(deg / 45) % 8];
     this._setText(this.el.heading, 'hdg', `${card} ${String(deg).padStart(3, '0')}°`);
 
-    const g = this.river.gates[Math.min(15, gameState.nextGate)];
-    const dx = g.x - physics.x;
-    const dz = g.z - physics.z;
-    const dist = Math.round(Math.hypot(dx, dz));
-    this._setText(this.el.distNext, 'dist', `${dist}m`);
+    const g = this.river.getGateByIndex(gameState.nextGate);
+    if (g) {
+      const dx = g.x - physics.x;
+      const dz = g.z - physics.z;
+      const dist = Math.round(Math.hypot(dx, dz));
+      this._setText(this.el.distNext, 'dist', `${dist}m`);
 
-    // Rotate live directional waypoint arrow toward Next Gate!
-    const targetYaw = Math.atan2(dx, dz);
-    const relDeg = Math.round((-Math.atan2(Math.sin(targetYaw - physics.yaw), Math.cos(targetYaw - physics.yaw)) * 180) / Math.PI);
-    if (this._domCache.wayDeg !== relDeg && this.el.wayArrow) {
-      this._domCache.wayDeg = relDeg;
-      this.el.wayArrow.style.transform = `rotate(${relDeg}deg)`;
+      const targetYaw = Math.atan2(dx, dz);
+      const relDeg = Math.round((-Math.atan2(Math.sin(targetYaw - physics.yaw), Math.cos(targetYaw - physics.yaw)) * 180) / Math.PI);
+      if (this._domCache.wayDeg !== relDeg && this.el.wayArrow) {
+        this._domCache.wayDeg = relDeg;
+        this.el.wayArrow.style.transform = `rotate(${relDeg}deg)`;
+      }
     }
 
     // Pulse Recover button when beached/stuck or Wrong Way!
@@ -576,9 +517,10 @@ export class HudManager {
     const biomeNames = this.lang === 'bn'
       ? ['সবুজ গিরিখাত', 'সেতু ও ফেরি ঘাট', 'পদ্মা ডেল্টা']
       : ['EMERALD GORGE', 'BRIDGE & GHAT', 'PADMA DELTA'];
-    this._setText(this.el.biome, 'biome', biomeNames[q.biome] || biomeNames[0]);
+    const kmTag = gameState.infinite ? ` · ${(Math.max(0, physics.progressM) / 1000).toFixed(1)}km` : '';
+    this._setText(this.el.biome, 'biome', `${biomeNames[q.biome] || biomeNames[0]}${kmTag}`);
 
-    // Throttled 20 Hz Minimap redraw using pre-baked river offscreen cache!
+    // Throttled 20 Hz dynamic procedural minimap redraw (supports infinite rivers & unique routes!)
     if (this.settings.values.showMinimap) {
       this.radarTick += dt;
       if (this.radarTick >= 0.05) {
@@ -597,13 +539,64 @@ export class HudManager {
     const scale = this.mapScale;
     const cx = W * 0.5;
     const cy = H * 0.58;
-
-    // Blit pre-baked river polyline + whirlpools in a single fast GPU/2D drawImage!
-    const srcX = (physics.x - this.mapOriginX) * scale - cx;
-    const srcY = (physics.z - this.mapOriginZ) * scale - cy;
-    ctx.drawImage(this.mapCanvas, srcX, srcY, W, H, 0, 0, W, H);
-
     const toScreen = (wx, wz) => [cx + (wx - physics.x) * scale, cy + (wz - physics.z) * scale];
+
+    // Draw live procedural river spline corridor around player (~±340m)
+    const samples = this.river.samples;
+    if (samples && samples.length > 1) {
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      let started = false;
+      for (let i = 0; i < samples.length; i += 3) {
+        const s = samples[i];
+        if (s.z > physics.z + 360 || s.z < physics.z - 420) continue;
+        const [px, py] = toScreen(s.x, s.z);
+        if (!started) {
+          ctx.moveTo(px, py);
+          started = true;
+        } else {
+          ctx.lineTo(px, py);
+        }
+      }
+      if (started) {
+        ctx.strokeStyle = 'rgba(34, 211, 238, 0.26)';
+        ctx.lineWidth = 22;
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(14, 116, 144, 0.80)';
+        ctx.lineWidth = 15;
+        ctx.stroke();
+      }
+    }
+
+    // Active whirlpools
+    for (const w of this.river.whirlpools) {
+      const [px, py] = toScreen(w.x, w.z);
+      if (px < -14 || px > W + 14 || py < -14 || py > H + 14) continue;
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.72)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(px, py, w.radius * scale, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Active Sandbar Chars, Dredgers, Beacon Towers
+    for (const hz of this.river.boulders) {
+      const [px, py] = toScreen(hz.x, hz.z);
+      if (px < -8 || px > W + 8 || py < -8 || py > H + 8) continue;
+      if (hz.kind === 'sandbar') {
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.82)';
+        ctx.beginPath();
+        ctx.arc(px, py, Math.max(2.4, hz.radius * scale * 0.85), 0, Math.PI * 2);
+        ctx.fill();
+      } else if (hz.kind === 'dredger' || hz.kind === 'tower') {
+        ctx.fillStyle = hz.kind === 'dredger' ? '#f97316' : '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(px, py, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
 
     for (const p of pickups) {
       if (p.collected || p.type === 'coin') continue;

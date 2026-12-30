@@ -2,22 +2,26 @@ import * as THREE from 'three';
 import { BOAT_CATALOG, CAMERA_MODES, WEATHER_KEYS, WEATHER_PRESETS, WORLD_CONFIG } from './core/config.js';
 import { QUALITY_PRESETS, SettingsManager, detectHardwareTier } from './core/settings.js';
 import { AssetLibrary } from './core/assetLoader.js';
-import { RiverWorldData } from './world/riverSpline.js';
-import { createRiverWater, createTerrainMesh, evaluateRiverWave } from './world/water.js';
-import { buildLandmarksAndProps } from './world/landmarks.js';
+import { CHUNK_LENGTH, RiverWorldData } from './world/riverSpline.js';
+import { evaluateRiverWave } from './world/water.js';
+import { WorldStreamer } from './world/chunkStreamer.js';
 import { buildWildlife } from './world/wildlife.js';
-import { buildTrafficAndRivals } from './world/traffic.js';
 import { BoatPhysics } from './physics/boatPhysics.js';
 import { attachBoatLights, EffectsSystem } from './fx/effects.js';
 import { CockpitRig } from './fx/cockpitRig.js';
 import { AudioEngine } from './audio/audioEngine.js';
 import { HudManager } from './ui/hud.js';
 
+function lerpAngle(a, b, t) {
+  const diff = Math.atan2(Math.sin(b - a), Math.cos(b - a));
+  return a + diff * t;
+}
+
 class PadmaFuryApp {
   constructor() {
     this.canvas = document.getElementById('game-canvas');
     this.settings = new SettingsManager();
-    this.river = new RiverWorldData();
+    this.river = new RiverWorldData(null, { infinite: true });
     this.hud = new HudManager(this.river, this.settings);
 
     try {
@@ -90,6 +94,8 @@ class PadmaFuryApp {
 
     this.game = {
       mode: 'voyage',
+      infinite: true,
+      sector: 1,
       nextGate: 0,
       score: 0,
       coins: 0,
@@ -108,9 +114,10 @@ class PadmaFuryApp {
     this.orbit = { yaw: 0.55, pitch: 0.26, dist: 15.5, dragging: false, pointerId: null, lastX: 0, lastY: 0 };
     this.marinaYawOffset = 0;
 
-    // Smooth camera state
+    // Smooth eye-comfort camera state
     this.camPos = new THREE.Vector3(0, 12, 65);
     this.camLook = new THREE.Vector3(0, 2, 20);
+    this.camYaw = Math.PI;
     this._targetPos = new THREE.Vector3();
     this._targetLook = new THREE.Vector3();
 
@@ -338,15 +345,9 @@ class PadmaFuryApp {
     this.hud.setLoading(0.96, this.hud.t().compilingShaders);
     this._bakeWeatherEnvironments();
 
-    this.terrain = createTerrainMesh(this.river, this.assets);
-    this.scene.add(this.terrain);
-
-    this.water = createRiverWater(this.river, this.assets, WEATHER_PRESETS[this.selectedWeather]);
-    this.scene.add(this.water);
-
-    this.landmarks = buildLandmarksAndProps(this.scene, this.river, this.assets);
+    this.world = new WorldStreamer(this.scene, this.river, this.assets, WEATHER_PRESETS[this.selectedWeather]);
+    this.world.resetWorld({ seed: this.river.seed, infinite: true, raceActive: false });
     this.wildlife = buildWildlife(this.scene, this.river, this.assets);
-    this.trafficSys = buildTrafficAndRivals(this.scene, this.river, this.assets);
     this.fx = new EffectsSystem(this.scene, this.assets);
 
     this._prebuildFleet();
@@ -362,6 +363,7 @@ class PadmaFuryApp {
 
     this._setPlayerBoat(this.selectedBoatId);
     this.physics.reset(this._getBoatDef(this.selectedBoatId));
+    this.camYaw = this.physics.yaw;
 
     this._refreshSelectors();
     this.hud.setModeActive(this.selectedMode);
@@ -406,10 +408,10 @@ class PadmaFuryApp {
     if (this.skyUniforms) {
       this.skyUniforms.uCloudQuality.value = preset.skyClouds;
     }
-    if (this.water) {
-      this.water.userData.uniforms.uQualityLayers.value = preset.waterLayers;
+    if (this.world) {
+      this.world.waterUniforms.uQualityLayers.value = preset.waterLayers;
+      this.world.setQualityTier(this.activeQualityTier);
     }
-    this.landmarks?.setQualityTier(this.activeQualityTier);
     this.fx?.setQuality(preset);
     this.needsStaticRender = true;
   }
@@ -522,8 +524,8 @@ class PadmaFuryApp {
     this.skyUniforms.uStars.value = w.stars;
     this.skyUniforms.uMoon.value = w.moon;
 
-    if (this.water) {
-      const u = this.water.userData.uniforms;
+    if (this.world) {
+      const u = this.world.waterUniforms;
       u.uWaveScale.value = w.waveScale;
       u.uRain.value = w.rainIntensity;
       u.uSunDir.value.set(...w.sunPos).normalize();
@@ -557,15 +559,23 @@ class PadmaFuryApp {
     }
     this.marinaHelmPreview = false;
 
+    // Every launch creates a BRAND-NEW procedural river route!
+    // Infinite streaming river in Voyage, Time Trial & Free Cruise; finite 16-gate sprint in Race!
+    const isRace = this.selectedMode === 'race';
+    const isInfinite = !isRace;
+    const freshSeed = ((Date.now() & 0xfffffff) ^ Math.floor(Math.random() * 0xffffffff)) >>> 0;
+    this.world?.resetWorld({ seed: freshSeed, infinite: isInfinite, raceActive: isRace });
+    this.wildlife?.resetAroundStart();
+
     const def = this._getBoatDef(this.selectedBoatId);
     this.physics.reset(def);
     this.cockpit.resetHead();
     this.fx?.resetWake();
-    this.landmarks?.resetPickups();
-    this.trafficSys?.resetRivals(this.selectedMode === 'race');
 
     this.game = {
       mode: this.selectedMode,
+      infinite: isInfinite,
+      sector: 1,
       nextGate: 0,
       score: 0,
       coins: 0,
@@ -578,8 +588,9 @@ class PadmaFuryApp {
       finished: false,
     };
 
-    const fx = Math.sin(this.physics.yaw);
-    const fz = Math.cos(this.physics.yaw);
+    this.camYaw = this.physics.yaw;
+    const fx = Math.sin(this.camYaw);
+    const fz = Math.cos(this.camYaw);
     this.camPos.set(this.physics.x - fx * 14, 6.4, this.physics.z - fz * 14);
     this.camLook.set(this.physics.x + fx * 14, 1.5, this.physics.z + fz * 14);
 
@@ -589,7 +600,9 @@ class PadmaFuryApp {
     this.hud.syncLayoutFromSettings();
     this.hud.updateScreens('playing');
     this.hud.setModeActive(this.selectedMode);
-    this.hud.showBanner(this.hud.t().modes[this.selectedMode].name.toUpperCase(), 1.7);
+    const modeName = this.hud.t().modes[this.selectedMode].name.toUpperCase();
+    const routeLbl = `${this.hud.t().hud.routeTag} #${this.river.routeCode}${isInfinite ? ' · ∞' : ''}`;
+    this.hud.showBanner(`${modeName} · ${routeLbl}`, 2.0);
     this.audio.playFoghorn();
     this.clock.getDelta();
   }
@@ -647,8 +660,10 @@ class PadmaFuryApp {
     this.cameraMode = 'chase';
     this.prevNonDriverCam = 'chase';
     this.fx?.resetWake();
-    this.trafficSys?.resetRivals(false);
+    this.world?.resetWorld({ seed: null, infinite: true, raceActive: false });
+    this.wildlife?.resetAroundStart();
     this.physics.reset(this._getBoatDef(this.selectedBoatId));
+    this.camYaw = this.physics.yaw;
     this._syncHullAndCockpitVisibility();
     this.hud.setCameraActive(this.cameraMode);
     this.hud.updateRecordBadge(this.selectedMode);
@@ -660,6 +675,7 @@ class PadmaFuryApp {
   _recoverBoat() {
     if (this.appState !== 'playing') return;
     this.physics.recoverToChannel();
+    this.camYaw = this.physics.yaw;
     this.cockpit.resetHead();
     this.fx?.resetWake();
     this.hud.showBanner(this.hud.t().hud.recovered, 1.1);
@@ -1036,10 +1052,10 @@ class PadmaFuryApp {
       if (this.game.comboTimer <= 0) this.game.combo = 1;
     }
 
-    const g = this.river.gates[this.game.nextGate];
+    const g = this.river.getGateByIndex(this.game.nextGate);
     if (g) {
       const dist = Math.hypot(this.physics.x - g.x, this.physics.z - g.z);
-      const passedAlongRiver = this.physics.riverT >= g.t + 0.004 && Math.abs(this.physics.x - g.x) < 42;
+      const passedAlongRiver = this.physics.z <= g.z - 8 && Math.abs(this.physics.x - g.x) < 46;
       if (dist < g.halfSpan + 7.5 || passedAlongRiver) {
         const isPerfect = dist < g.halfSpan * 0.48;
         this.game.nextGate += 1;
@@ -1055,18 +1071,28 @@ class PadmaFuryApp {
         const lbl = isPerfect ? this.hud.t().hud.perfectGate : this.hud.t().hud.checkpoint;
         this.hud.showBanner(`${lbl} · +${pts}`, 1.25);
 
-        if (this.game.nextGate >= this.river.gates.length) {
-          if (this.game.mode === 'cruise') {
-            this.game.nextGate = 0;
-            this.landmarks.resetPickups();
-          } else {
-            this._endVoyage('finish');
-          }
+        if (!this.game.infinite && g.isFinish) {
+          this._endVoyage('finish');
         }
       }
     }
 
-    for (const p of this.landmarks.pickups) {
+    // Track infinite sector progression (+300 exploration bonus every 900m new river sector!)
+    if (this.game.infinite) {
+      const curSector = Math.floor(Math.max(0, this.physics.progressM) / CHUNK_LENGTH) + 1;
+      if (curSector > this.game.sector) {
+        this.game.sector = curSector;
+        this.game.score += 300;
+        const q = this.physics.cachedQuery || this.river.query(this.physics.x, this.physics.z);
+        const biomeNames = this.hud.lang === 'bn'
+          ? ['সবুজ গিরিখাত', 'সেতু ও ফেরি ঘাট', 'পদ্মা ডেল্টা']
+          : ['EMERALD GORGE', 'BRIDGE & GHAT', 'PADMA DELTA'];
+        const bName = biomeNames[q.biome] || biomeNames[0];
+        this.hud.showBanner(`${this.hud.t().hud.sectorReach} ${curSector} · ${bName} · +300`, 1.9);
+      }
+    }
+
+    for (const p of this.world?.pickups || []) {
       if (p.collected) continue;
       if (Math.hypot(this.physics.x - p.x, this.physics.z - p.z) < 5.6) {
         p.collected = true;
@@ -1095,7 +1121,7 @@ class PadmaFuryApp {
       }
     }
 
-    for (const br of this.landmarks.boostRings) {
+    for (const br of this.world?.boostRings || []) {
       if (br.cooldown <= 0 && Math.hypot(this.physics.x - br.x, this.physics.z - br.z) < br.radius + 2.4) {
         br.cooldown = 3.0;
         this.physics.boost = 100;
@@ -1109,8 +1135,8 @@ class PadmaFuryApp {
 
     if (this.game.mode === 'race') {
       let rank = 1;
-      for (const rv of this.trafficSys.rivals) {
-        if (rv.t > this.physics.riverT) rank += 1;
+      for (const rv of this.world?.rivals || []) {
+        if (rv.progressM > this.physics.progressM) rank += 1;
       }
       this.game.rank = rank;
     }
@@ -1124,10 +1150,22 @@ class PadmaFuryApp {
 
   _updateCamera(dt, weather) {
     const p = this.physics;
-    const fx = Math.sin(p.yaw);
-    const fz = Math.cos(p.yaw);
-    const portX = Math.cos(p.yaw);
-    const portZ = -Math.sin(p.yaw);
+    const speedMag = Math.hypot(p.vx, p.vz);
+
+    // Smooth eye-comfort camera heading: blends boat yaw with velocity direction and glides calmly
+    // so tapping Left/Right lets the boat carve smoothly inside the frame without whipping the horizon!
+    let desiredCamYaw = p.yaw;
+    if (speedMag > 6.5 && p.speed > 2.5) {
+      const velYaw = Math.atan2(p.vx, p.vz);
+      desiredCamYaw = lerpAngle(p.yaw, velYaw, 0.35);
+    }
+    const camYawRate = this.cameraMode === 'close' ? 4.4 : 3.4;
+    this.camYaw = lerpAngle(this.camYaw, desiredCamYaw, Math.min(1, dt * camYawRate));
+
+    const cfx = Math.sin(this.camYaw);
+    const cfz = Math.cos(this.camYaw);
+    const portX = Math.cos(this.camYaw);
+    const portZ = -Math.sin(this.camYaw);
     const fovOff = this.settings.values.fovOffset || 0;
     const shakeScale = this.settings.values.cameraShake ?? 0.7;
 
@@ -1138,9 +1176,9 @@ class PadmaFuryApp {
     let targetFov = 60 + fovOff;
 
     if (useCockpitCam) {
-      const dc = p.boat?.driverCam || { fov: 72 };
-      targetFov = dc.fov + fovOff + (p.boosting ? 6 : 0);
-      const nextFov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 5.5));
+      const dc = p.boat?.driverCam || { fov: 75 };
+      targetFov = dc.fov + fovOff + (p.boosting ? 5 : 0);
+      const nextFov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 4.8));
       if (Math.abs(nextFov - this.lastFov) > 0.05) {
         this.camera.fov = nextFov;
         this.lastFov = nextFov;
@@ -1149,7 +1187,6 @@ class PadmaFuryApp {
       this.cockpit.applyDriverCamera(dt, p, this.worldTime, this.settings, this.orbit.dragging);
     } else {
       if (this.appState === 'menu') {
-        // Portrait aspect compensation so narrow mobile viewports never crop the bow or stern!
         const aspect = window.innerWidth / Math.max(1, window.innerHeight);
         const portraitZoom = aspect < 1.0 ? 1.0 / Math.max(0.54, aspect * 1.08) : 1.0;
         const ang = (this.orbit.dragging ? 0 : this.worldTime * 0.18) + 0.62 + this.marinaYawOffset;
@@ -1166,24 +1203,23 @@ class PadmaFuryApp {
         this.camLook.lerp(this._targetLook, Math.min(1, dt * 5));
         targetFov = 54;
       } else {
-        const speedMag = Math.hypot(p.vx, p.vz);
-        targetFov = 60 + fovOff + Math.min(14, (speedMag / 55) * 12) + (p.boosting ? 6 : 0);
+        targetFov = 60 + fovOff + Math.min(12, (speedMag / 55) * 10) + (p.boosting ? 5 : 0);
 
         if (this.cameraMode === 'chase') {
-          const back = 13.0 + Math.min(3.8, speedMag * 0.06);
-          const up = 4.9 + Math.min(2.0, speedMag * 0.03);
-          this._targetPos.set(p.x - fx * back, Math.max(2.0, p.y + up), p.z - fz * back);
-          this._targetLook.set(p.x + fx * 16, p.y + 1.35, p.z + fz * 16);
+          const back = 13.4 + Math.min(3.5, speedMag * 0.055);
+          const up = 5.0 + Math.min(1.8, speedMag * 0.025);
+          this._targetPos.set(p.x - cfx * back, Math.max(2.2, p.y + up), p.z - cfz * back);
+          this._targetLook.set(p.x + cfx * 17, p.y + 1.3, p.z + cfz * 17);
         } else if (this.cameraMode === 'close') {
-          this._targetPos.set(p.x - fx * 8.2, Math.max(1.5, p.y + 2.8), p.z - fz * 8.2);
-          this._targetLook.set(p.x + fx * 18, p.y + 1.1, p.z + fz * 18);
+          this._targetPos.set(p.x - cfx * 8.4, Math.max(1.6, p.y + 2.9), p.z - cfz * 8.4);
+          this._targetLook.set(p.x + cfx * 18, p.y + 1.15, p.z + cfz * 18);
           targetFov += 4;
         } else if (this.cameraMode === 'side') {
-          this._targetPos.set(p.x - portX * 14.0 - fx * 2.5, Math.max(2.2, p.y + 3.9), p.z - portZ * 14.0 - fz * 2.5);
-          this._targetLook.set(p.x + fx * 3.5, p.y + 1.0, p.z + fz * 3.5);
+          this._targetPos.set(p.x - portX * 14.0 - cfx * 2.5, Math.max(2.2, p.y + 3.9), p.z - portZ * 14.0 - cfz * 2.5);
+          this._targetLook.set(p.x + cfx * 3.5, p.y + 1.0, p.z + cfz * 3.5);
         } else if (this.cameraMode === 'aerial') {
-          this._targetPos.set(p.x - fx * 20, 42, p.z - fz * 20);
-          this._targetLook.set(p.x + fx * 20, 0, p.z + fz * 20);
+          this._targetPos.set(p.x - cfx * 20, 42, p.z - cfz * 20);
+          this._targetLook.set(p.x + cfx * 20, 0, p.z + cfz * 20);
           targetFov = 58 + fovOff * 0.5;
         } else {
           const cy = Math.cos(this.orbit.pitch);
@@ -1195,19 +1231,18 @@ class PadmaFuryApp {
           this._targetLook.set(p.x, p.y + 1.1, p.z);
         }
 
-        this.camPos.lerp(this._targetPos, Math.min(1, dt * 7.2));
-        this.camLook.lerp(this._targetLook, Math.min(1, dt * 9.8));
+        this.camPos.lerp(this._targetPos, Math.min(1, dt * 6.0));
+        this.camLook.lerp(this._targetLook, Math.min(1, dt * 6.8));
       }
 
-      const nextFov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 4.8));
+      const nextFov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 4.5));
       if (Math.abs(nextFov - this.lastFov) > 0.05) {
         this.camera.fov = nextFov;
         this.lastFov = nextFov;
         this.camera.updateProjectionMatrix();
       }
 
-      // Smooth harmonic camera impact shake (zero jagged Math.random()!)
-      const shake = this.physics.screenShake * 0.28 * shakeScale;
+      const shake = this.physics.screenShake * 0.22 * shakeScale;
       this.camera.position.set(
         this.camPos.x + Math.sin(this.worldTime * 39) * shake,
         this.camPos.y + Math.cos(this.worldTime * 47) * shake,
@@ -1266,11 +1301,8 @@ class PadmaFuryApp {
 
     this.worldTime += dt;
     this.skyUniforms.uTime.value = this.worldTime;
-    if (this.water) {
-      this.water.userData.uniforms.uTime.value = this.worldTime;
-    }
 
-    const gNext = this.river.gates[Math.min(15, this.game.nextGate)];
+    const gNext = this.river.getGateByIndex(this.game.nextGate);
 
     if (this.appState === 'menu') {
       const q = this.physics.cachedQuery || this.river.query(this.physics.x, this.physics.z);
@@ -1281,9 +1313,8 @@ class PadmaFuryApp {
         this.physics.yaw + Math.sin(this.worldTime * 0.45) * 0.03,
         Math.cos(this.worldTime * 1.15) * 0.032
       );
-      this.trafficSys?.update(this.worldTime, dt, weather.waveScale, false, 0, 0);
-      this.landmarks?.update(this.worldTime, dt, 0, weather, weather.waveScale, this.physics.z);
-      this.wildlife?.update(this.worldTime, dt);
+      this.world?.update(this.worldTime, dt, 0, weather, weather.waveScale, this.physics.z, false, 0, 0);
+      this.wildlife?.update(this.worldTime, dt, null, this.physics.z);
       this.cockpit.update(
         dt,
         this.marinaHelmPreview,
@@ -1293,17 +1324,20 @@ class PadmaFuryApp {
         gNext,
         this.worldTime,
         this.settings,
-        this.trafficSys?.traffic || null,
+        this.world?.traffic || null,
         this.river.boulders
       );
     } else if (this.appState === 'playing') {
       this.game.elapsed += dt;
       if (this.game.mode === 'timetrial') this.game.timeLeft -= dt;
 
+      // Stream fresh infinite river chunks seamlessly ahead beyond fog horizon!
+      this.world?.ensureAhead(this.physics.z);
+
       const input = this._readInput();
       const trafficList = [
-        ...(this.trafficSys?.traffic || []),
-        ...(this.trafficSys?.rivals?.filter((r) => r.mesh.visible) || []),
+        ...(this.world?.traffic || []),
+        ...(this.world?.rivals?.filter((r) => r.mesh.visible) || []),
       ];
 
       this.physics.step(
@@ -1314,11 +1348,16 @@ class PadmaFuryApp {
         trafficList,
         this.game.mode,
         {
-          onBump: () => this.audio.playSplash(),
+          onBump: (x, z) => {
+            this.audio.playSplash();
+            this.fx?.burstSplash(x, 0.3, z, 0.55);
+          },
           onImpact: (x, z, dmg) => {
             this.audio.playImpact(dmg);
-            this.fx?.burstSplash(x, 0.4, z, Math.min(1.4, dmg * 0.09));
-            this.cockpit.triggerSpray(0.55);
+            this.fx?.burstSplash(x, 0.45, z, Math.min(1.6, 0.55 + dmg * 0.09));
+            this.cockpit.triggerSpray(0.65);
+            const dmgText = this.game.mode === 'cruise' ? '' : ` -${Math.round(dmg)}`;
+            this.hud.showBanner(`${this.hud.t().hud.collisionHit}${dmgText}`, 0.85);
           },
           onSplash: (x, z, airSec, impact) => {
             this.audio.playSplash();
@@ -1341,9 +1380,18 @@ class PadmaFuryApp {
       this.boatRoot.position.set(this.physics.x, this.physics.y, this.physics.z);
       this.boatRoot.rotation.set(this.physics.pitch, this.physics.yaw, this.physics.roll);
 
-      this.trafficSys?.update(this.worldTime, dt, weather.waveScale, this.game.mode === 'race', this.game.elapsed, this.physics.riverT);
-      this.landmarks?.update(this.worldTime, dt, this.game.nextGate, weather, weather.waveScale, this.physics.z);
-      this.wildlife?.update(this.worldTime, dt, (sx, sz) => this.fx?.burstSplash(sx, 0.1, sz, 0.4));
+      this.world?.update(
+        this.worldTime,
+        dt,
+        this.game.nextGate,
+        weather,
+        weather.waveScale,
+        this.physics.z,
+        this.game.mode === 'race',
+        this.game.elapsed,
+        this.physics.progressM
+      );
+      this.wildlife?.update(this.worldTime, dt, (sx, sz) => this.fx?.burstSplash(sx, 0.1, sz, 0.4), this.physics.z);
       this.fx?.update(dt, this.physics, weather, this.camera.position, () => this.audio.playThunder());
       this._checkGatesAndPickups(dt);
 
@@ -1351,9 +1399,9 @@ class PadmaFuryApp {
         dt,
         this.physics,
         this.game,
-        this.trafficSys?.traffic || [],
-        this.trafficSys?.rivals || [],
-        this.landmarks?.pickups || [],
+        this.world?.traffic || [],
+        this.world?.rivals || [],
+        this.world?.pickups || [],
         this.fx?.lightningFlash || 0,
         this.fpsSmoothed,
         this.activeQualityTier

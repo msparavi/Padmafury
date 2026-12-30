@@ -1,208 +1,780 @@
 import * as THREE from 'three';
 
+export const CHUNK_LENGTH = 900;
+export const CONTROL_STEP_Z = 150;
+export const STEPS_PER_CHUNK = CHUNK_LENGTH / CONTROL_STEP_Z; // 6
+export const SAMPLE_STEP_Z = 5;
+export const SAMPLES_PER_CHUNK = CHUNK_LENGTH / SAMPLE_STEP_Z; // 180
+export const START_Z = 120;
+export const RACE_CHUNKS = 3;
+export const RACE_TOTAL_GATES = 16;
+
+function mulberry32(seedInit) {
+  let a = (seedInit >>> 0) || 133742;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function hashSeed(baseSeed, salt) {
+  let h = (baseSeed ^ Math.imul(salt + 1, 2654435761)) >>> 0;
+  h = Math.imul(h ^ (h >>> 16), 2246822507) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 3266489909) >>> 0;
+  return (h ^ (h >>> 16)) >>> 0;
+}
+
+function catmull1D(p0, p1, p2, p3, u) {
+  const u2 = u * u;
+  const u3 = u2 * u;
+  return (
+    0.5 *
+    (2 * p1 +
+      (-p0 + p2) * u +
+      (2 * p0 - 5 * p1 + 4 * p2 - p3) * u2 +
+      (-p0 + 3 * p1 - 3 * p2 + p3) * u3)
+  );
+}
+
 /**
- * Single mathematical source of truth for the entire Padma Fury river world.
- * Everything—terrain carving, water shader flow/foam, CPU buoyancy, bridges,
- * buoy gates, AI traffic, whirlpools, ramps, and radar minimap—queries this module.
+ * Single mathematical source of truth for Padma Fury's procedural river world.
+ * - Generates a brand-new unique river course on every launch (seeded PRNG).
+ * - Streams infinite seamless 900m chunks in Voyage, Time Trial & Free Cruise modes.
+ * - Generates a finite 16-gate championship course with a Finish Line in Rival Race mode.
+ * - Maintains exact O(1) river frame queries and solid OBB/circle colliders for every world element.
  */
 export class RiverWorldData {
-  constructor() {
-    // ~2,480 m sinuous river curving north (-Z) with scenic bends and 3 biomes
-    const controlPts = [
-      new THREE.Vector3(0, 0, 120),       // 0.00 Start Marina Basin (wide calm)
-      new THREE.Vector3(0, 0, -40),       // 0.07 Launch channel
-      new THREE.Vector3(-42, 0, -210),    // 0.14 Emerald Gorge entry bend
-      new THREE.Vector3(-96, 0, -390),    // 0.22 Gorge curve west
-      new THREE.Vector3(-34, 0, -560),    // 0.30 Stone Arch Rapids narrows
-      new THREE.Vector3(64, 0, -730),     // 0.38 Bend east into Village
-      new THREE.Vector3(122, 0, -910),    // 0.46 Stilt Village & Ferry Crossing
-      new THREE.Vector3(82, 0, -1100),    // 0.54 Mid-delta broad bend
-      new THREE.Vector3(-18, 0, -1290),   // 0.62 Red Suspension Bridge span
-      new THREE.Vector3(-108, 0, -1480),  // 0.71 Whirlpool Narrows
-      new THREE.Vector3(-76, 0, -1680),   // 0.80 Stormy Rapids chute
-      new THREE.Vector3(18, 0, -1870),    // 0.89 Final sweep east
-      new THREE.Vector3(48, 0, -2060),    // 0.97 Lighthouse Delta basin
-      new THREE.Vector3(48, 0, -2220),    // 1.00 Horizon outflow
-    ];
+  constructor(seed = null, options = {}) {
+    this.reset(seed, options);
+  }
 
-    this.curve = new THREE.CatmullRomCurve3(controlPts, false, 'catmullrom', 0.45);
-    this.totalLength = this.curve.getLength();
-    this.sampleCount = 420;
+  reset(seed = null, { infinite = true } = {}) {
+    this.seed = seed !== null && seed !== undefined
+      ? (seed >>> 0)
+      : (((Date.now() & 0xfffffff) ^ Math.floor(Math.random() * 0xffffffff)) >>> 0) || 202601;
+    this.routeCode = String((this.seed % 900) + 100);
+    this.infinite = Boolean(infinite);
+    this.maxChunks = this.infinite ? Infinity : RACE_CHUNKS;
+    this.courseLength = RACE_CHUNKS * CHUNK_LENGTH;
+    this.totalLength = this.courseLength;
+
+    this._ctrlRand = mulberry32(hashSeed(this.seed, 17));
+    this._chunkBiomes = [];
+    this._chunkThemes = [];
+
+    // Control points spaced every CONTROL_STEP_Z = 150m along -Z.
+    // Index 0 = z + 270 (lookbehind), Index 1 = z + 120 (START_Z), Index 2 = z - 30 ...
+    this.controlPts = [];
+    this._driftX = 0;
+    this._curX = 0;
+    this._bendBias = (this._ctrlRand() > 0.5 ? 1 : -1) * (0.55 + this._ctrlRand() * 0.45);
+    this._bendHold = 2 + Math.floor(this._ctrlRand() * 3);
+
+    // Seed initial straight Marina launch channel (indices 0, 1, 2)
+    this._pushControlPoint(START_Z + CONTROL_STEP_Z, 0, 52, 0.12, 0);
+    this._pushControlPoint(START_Z, 0, 54, 0.12, 0);
+    this._pushControlPoint(START_Z - CONTROL_STEP_Z, 0, 44, 0.16, 0);
+
+    // Sample ring buffer indexed by globalIdx = Math.round((START_Z - z) / SAMPLE_STEP_Z)
+    this.sampleOffset = 0;
     this.samples = [];
+    this.generatedSampleCount = 0;
 
-    for (let i = 0; i <= this.sampleCount; i++) {
-      const t = i / this.sampleCount;
-      const point = this.curve.getPointAt(t);
-      const tangent = this.curve.getTangentAt(t).setY(0).normalize();
-      // Right-hand perpendicular vector (+X when heading -Z)
-      const right = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
+    // Active chunks & aggregated world tables
+    this.chunks = new Map();
+    this.activeChunkOrder = [];
+    this.nextChunkIndex = 0;
+    this.frontierZ = START_Z;
+    this.totalGatesGenerated = 0;
 
-      // Dynamic river half-width (wide basins at start/village/delta, thrilling rapids!)
-      let halfWidth = 38.5;
-      halfWidth += 18 * Math.exp(-Math.pow((t - 0.04) / 0.08, 2)); // Start Marina basin
-      halfWidth -= 8.5 * Math.exp(-Math.pow((t - 0.28) / 0.06, 2)); // Stone Arch narrows
-      halfWidth += 14 * Math.exp(-Math.pow((t - 0.46) / 0.08, 2)); // Ferry Crossing broad
-      halfWidth += 9 * Math.exp(-Math.pow((t - 0.62) / 0.06, 2));  // Suspension Bridge
-      halfWidth -= 9 * Math.exp(-Math.pow((t - 0.72) / 0.07, 2));  // Whirlpool Narrows
-      halfWidth += 22 * Math.exp(-Math.pow((t - 0.94) / 0.09, 2)); // Lighthouse Delta
+    // Flat views rebuilt whenever chunks stream in/out
+    this.gates = [];
+    this.whirlpools = [];
+    this.ramps = [];
+    this.boulders = [];
+    this.obstacles = [];
+    this.colliders = [];
 
-      // Rapids intensity (0 = calm, 1 = roaring whitewater!)
-      let rapids = 0.14;
-      rapids += 0.68 * Math.exp(-Math.pow((t - 0.29) / 0.065, 2));
-      rapids += 0.58 * Math.exp(-Math.pow((t - 0.54) / 0.05, 2));
-      rapids += 0.85 * Math.exp(-Math.pow((t - 0.75) / 0.08, 2));
-      rapids += 0.42 * Math.exp(-Math.pow((t - 0.87) / 0.04, 2));
-      rapids = Math.min(1.0, rapids);
+    // Legacy-compatible start anchor
+    this.landmarks = {
+      startT: 0.036,
+      startZ: START_Z - 95,
+    };
 
-      // Biome: 0 = Emerald Gorge, 1 = Village & Bridges, 2 = Palm Delta
-      const biome = t < 0.34 ? 0 : t < 0.72 ? 1 : 2;
+    // Ensure enough control points & samples for chunk 0 spawn query immediately
+    this._ensureControlPointsForChunk(0);
+    this._ensureSamplesUpTo(SAMPLES_PER_CHUNK);
 
-      this.samples.push({
-        t,
-        x: point.x,
-        z: point.z,
-        tx: tangent.x,
-        tz: tangent.z,
-        rx: right.x,
-        rz: right.z,
-        halfWidth,
-        rapids,
-        biome,
+    const startS = this.getSampleAtZ(this.landmarks.startZ);
+    this.startSample = startS;
+  }
+
+  _pushControlPoint(z, x, halfWidth, rapids, biome) {
+    this.controlPts.push({ z, x, halfWidth, rapids, biome });
+  }
+
+  _getBiomeForChunk(chunkIndex) {
+    while (this._chunkBiomes.length <= chunkIndex) {
+      const idx = this._chunkBiomes.length;
+      const r = mulberry32(hashSeed(this.seed, 100 + idx));
+      if (idx === 0) {
+        // Every run can open in a different Padma biome!
+        this._chunkBiomes.push(Math.floor(r() * 3));
+      } else {
+        const prev = this._chunkBiomes[idx - 1];
+        const choices = [0, 1, 2].filter((b) => b !== prev);
+        this._chunkBiomes.push(choices[Math.floor(r() * choices.length)]);
+      }
+    }
+    return this._chunkBiomes[chunkIndex];
+  }
+
+  _getThemeForChunk(chunkIndex) {
+    while (this._chunkThemes.length <= chunkIndex) {
+      const idx = this._chunkThemes.length;
+      const r = mulberry32(hashSeed(this.seed, 500 + idx));
+      if (idx === 0) {
+        this._chunkThemes.push(r() < 0.5 ? 'marina_gorge' : 'marina_ghat');
+      } else if (!this.infinite && idx === RACE_CHUNKS - 1) {
+        this._chunkThemes.push('lighthouse_finish');
+      } else {
+        const pool = ['stone_bridge', 'suspension_bridge', 'ferry_village', 'char_archipelago', 'lighthouse_delta'];
+        const prev = this._chunkThemes[idx - 1];
+        const filtered = pool.filter((th) => th !== prev);
+        this._chunkThemes.push(filtered[Math.floor(r() * filtered.length)]);
+      }
+    }
+    return this._chunkThemes[chunkIndex];
+  }
+
+  _ensureControlPointsForChunk(chunkIndex) {
+    // Need control point index up to (chunkIndex + 1) * STEPS_PER_CHUNK + 2 for C2 lookahead
+    const needed = (chunkIndex + 1) * STEPS_PER_CHUNK + 3;
+    while (this.controlPts.length <= needed) {
+      const ci = this.controlPts.length;
+      const z = START_Z - (ci - 1) * CONTROL_STEP_Z;
+      const ownerChunk = Math.max(0, Math.floor((ci - 1) / STEPS_PER_CHUNK));
+      const biome = this._getBiomeForChunk(ownerChunk);
+      const theme = this._getThemeForChunk(ownerChunk);
+      const localStep = (ci - 1) % STEPS_PER_CHUNK;
+
+      // Organic sweeping river meanders — unique every seed, always comfortable radius!
+      this._bendHold -= 1;
+      if (this._bendHold <= 0) {
+        this._bendHold = 2 + Math.floor(this._ctrlRand() * 3);
+        const flip = this._ctrlRand() < 0.72 ? -1 : 1;
+        this._bendBias = Math.sign(this._bendBias || 1) * flip * (0.45 + this._ctrlRand() * 0.55);
+      }
+
+      // Gently dampen curvature right across bridge crossings so bridges sit straight on the channel
+      const isBridgeStep =
+        (theme === 'stone_bridge' || theme === 'suspension_bridge') && (localStep === 3 || localStep === 4);
+      const stepScale = isBridgeStep ? 0.35 : 1.0;
+
+      const targetDrift = this._bendBias * (62 + this._ctrlRand() * 44) * stepScale;
+      this._driftX = this._driftX * 0.42 + targetDrift * 0.58;
+      this._driftX = THREE.MathUtils.clamp(this._driftX, -108, 108);
+      this._curX += this._driftX;
+
+      // Dynamic channel width per biome & theme
+      let halfWidth = biome === 0 ? 37.5 : biome === 1 ? 43.0 : 48.0;
+      halfWidth += (this._ctrlRand() - 0.5) * 11.0;
+      if (theme === 'ferry_village' && localStep >= 2 && localStep <= 4) halfWidth += 9.0;
+      if (theme === 'char_archipelago') halfWidth += 8.0;
+      if (theme === 'lighthouse_finish' && localStep >= 4) halfWidth += 14.0;
+      if (theme === 'stone_bridge' && localStep === 3) halfWidth = Math.max(35, Math.min(41, halfWidth));
+      halfWidth = THREE.MathUtils.clamp(halfWidth, 32.5, 60.0);
+
+      // Rapids intensity scales gently in infinite mode for rising excitement
+      const sectorBoost = this.infinite ? Math.min(0.22, ownerChunk * 0.035) : 0;
+      let rapids = (biome === 0 ? 0.42 : biome === 1 ? 0.28 : 0.34) + this._ctrlRand() * 0.45 + sectorBoost;
+      if (ownerChunk === 0 && localStep <= 1) rapids = 0.14;
+      rapids = THREE.MathUtils.clamp(rapids, 0.12, 0.96);
+
+      this._pushControlPoint(z, this._curX, halfWidth, rapids, biome);
+    }
+  }
+
+  _sampleSplineAtZ(z) {
+    const fStep = (START_Z - z) / CONTROL_STEP_Z + 1.0; // index 1 corresponds to START_Z
+    const i1 = Math.max(1, Math.min(this.controlPts.length - 3, Math.floor(fStep)));
+    const u = THREE.MathUtils.clamp(fStep - i1, 0, 1);
+
+    const p0 = this.controlPts[i1 - 1];
+    const p1 = this.controlPts[i1];
+    const p2 = this.controlPts[i1 + 1];
+    const p3 = this.controlPts[i1 + 2];
+
+    const x = catmull1D(p0.x, p1.x, p2.x, p3.x, u);
+    const halfWidth = THREE.MathUtils.clamp(catmull1D(p0.halfWidth, p1.halfWidth, p2.halfWidth, p3.halfWidth, u), 31, 64);
+    const rapids = THREE.MathUtils.clamp(catmull1D(p0.rapids, p1.rapids, p2.rapids, p3.rapids, u), 0.10, 1.0);
+
+    // Analytic derivative dx/du -> dx/dz = (dx/du) / (-CONTROL_STEP_Z)
+    const u2 = u * u;
+    const dxdu =
+      0.5 *
+      ((-p0.x + p2.x) +
+        2 * (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * u +
+        3 * (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * u2);
+    const dxdz = dxdu / -CONTROL_STEP_Z;
+
+    // Forward tangent heads toward -Z: unnormalized (dx, 0, -1) where dx = -dxdz
+    const rawTx = dxdu;
+    const rawTz = -CONTROL_STEP_Z;
+    const len = Math.hypot(rawTx, rawTz) || 1;
+    const tx = rawTx / len;
+    const tz = rawTz / len;
+    // Right-hand perpendicular (+X when heading -Z)
+    const rx = -tz;
+    const rz = tx;
+
+    const ownerChunk = Math.max(0, Math.floor((START_Z - z) / CHUNK_LENGTH));
+    const biome = this._getBiomeForChunk(ownerChunk);
+    const progressM = Math.max(0, START_Z - z);
+
+    return {
+      t: progressM / this.courseLength,
+      progressM,
+      x,
+      z,
+      tx,
+      tz,
+      rx,
+      rz,
+      halfWidth,
+      rapids,
+      biome,
+    };
+  }
+
+  _ensureSamplesUpTo(targetGlobalIdx) {
+    while (this.generatedSampleCount <= targetGlobalIdx) {
+      const z = START_Z - this.generatedSampleCount * SAMPLE_STEP_Z;
+      const chunkNeeded = Math.max(0, Math.floor((START_Z - z) / CHUNK_LENGTH));
+      this._ensureControlPointsForChunk(chunkNeeded);
+      this.samples.push(this._sampleSplineAtZ(z));
+      this.generatedSampleCount += 1;
+    }
+  }
+
+  /**
+   * Generates metadata & exact solid colliders for chunk `chunkIndex` (idempotent).
+   */
+  generateChunk(chunkIndex) {
+    if (this.chunks.has(chunkIndex)) return this.chunks.get(chunkIndex);
+
+    this._ensureControlPointsForChunk(chunkIndex);
+    const startSampleIdx = chunkIndex * SAMPLES_PER_CHUNK;
+    const endSampleIdx = (chunkIndex + 1) * SAMPLES_PER_CHUNK;
+    this._ensureSamplesUpTo(endSampleIdx + 4);
+
+    const zStart = START_Z - chunkIndex * CHUNK_LENGTH;
+    const zEnd = zStart - CHUNK_LENGTH;
+    const biome = this._getBiomeForChunk(chunkIndex);
+    const theme = this._getThemeForChunk(chunkIndex);
+    const rand = mulberry32(hashSeed(this.seed, 9000 + chunkIndex * 37));
+
+    const chunk = {
+      index: chunkIndex,
+      seed: hashSeed(this.seed, 9000 + chunkIndex * 37),
+      zStart,
+      zEnd,
+      biome,
+      theme,
+      gates: [],
+      whirlpools: [],
+      ramps: [],
+      obstacles: [],
+      bridges: [],
+      ghats: [],
+      stiltHouses: [],
+      lighthouse: null,
+      boostRings: [],
+      pickups: [],
+      colliders: [],
+      ferryCrossings: [],
+    };
+
+    const zFromU = (u) => zStart - u * CHUNK_LENGTH;
+
+    // 1. Bridges (Stone Arch or Red Suspension Bridge)
+    if (theme === 'stone_bridge') {
+      const bz = zFromU(0.50);
+      const f = this.getSampleAtZ(bz);
+      const span = f.halfWidth * 3.15;
+      const yaw = Math.atan2(f.tx, f.tz);
+      chunk.bridges.push({ kind: 'stone', x: f.x, z: f.z, rx: f.rx, rz: f.rz, tx: f.tx, tz: f.tz, yaw, span, halfWidth: f.halfWidth });
+      // Solid stone abutment walls flanking the illuminated center arch opening!
+      const archHalfOpen = span * 0.135;
+      const wallCenter = (archHalfOpen + f.halfWidth + 8) * 0.5;
+      const wallHalfW = Math.max(4, (f.halfWidth + 8 - archHalfOpen) * 0.5);
+      for (const side of [-1, 1]) {
+        chunk.colliders.push({
+          shape: 'obb',
+          kind: 'bridge_pier',
+          x: f.x + f.rx * side * wallCenter,
+          z: f.z + f.rz * side * wallCenter,
+          yaw,
+          halfW: wallHalfW,
+          halfL: 8.5,
+          height: 16.0,
+        });
+      }
+    } else if (theme === 'suspension_bridge') {
+      const bz = zFromU(0.52);
+      const f = this.getSampleAtZ(bz);
+      const span = f.halfWidth * 2.72;
+      const yaw = Math.atan2(f.tx, f.tz);
+      chunk.bridges.push({ kind: 'suspension', x: f.x, z: f.z, rx: f.rx, rz: f.rz, tx: f.tx, tz: f.tz, yaw, span, halfWidth: f.halfWidth });
+      // Exact twin massive red suspension tower piers standing in the channel (x = ±0.58 * span/2)
+      const pierLat = span * 0.29;
+      for (const side of [-1, 1]) {
+        chunk.colliders.push({
+          shape: 'obb',
+          kind: 'bridge_pier',
+          x: f.x + f.rx * side * pierLat,
+          z: f.z + f.rz * side * pierLat,
+          yaw,
+          halfW: Math.max(3.6, span * 0.042),
+          halfL: Math.max(5.5, span * 0.055),
+          height: 40.0,
+        });
+      }
+    }
+
+    // 2. River Ghats & Ferry Crossings (solid pontoons + moored fishing noukas!)
+    const ghatSlots =
+      chunkIndex === 0
+        ? [{ u: 0.16, side: rand() > 0.5 ? 1 : -1 }, { u: 0.78, side: rand() > 0.5 ? 1 : -1 }]
+        : theme === 'ferry_village'
+        ? [{ u: 0.48, side: -1 }, { u: 0.52, side: 1 }]
+        : [{ u: 0.28 + rand() * 0.18, side: rand() > 0.5 ? 1 : -1 }, { u: 0.76 + rand() * 0.12, side: rand() > 0.5 ? 1 : -1 }];
+
+    ghatSlots.forEach((slot, gIdx) => {
+      const gz = zFromU(slot.u);
+      // Avoid bridge overlap
+      if (chunk.bridges.some((br) => Math.abs(br.z - gz) < 75)) return;
+      const gf = this.getSampleAtZ(gz);
+      const gx = gf.x + gf.rx * slot.side * (gf.halfWidth - 1.2);
+      const gPosZ = gf.z + gf.rz * slot.side * (gf.halfWidth - 1.2);
+      const gYaw = Math.atan2(-gf.rx * slot.side, -gf.rz * slot.side);
+      const mooredX = gx - gf.rx * slot.side * 3.0 + gf.tx * 8.4;
+      const mooredZ = gPosZ - gf.rz * slot.side * 3.0 + gf.tz * 8.4;
+      const mooredYaw = Math.atan2(gf.tx, gf.tz) + (gIdx % 2 === 0 ? 0.12 : -0.14);
+
+      chunk.ghats.push({
+        x: gx,
+        z: gPosZ,
+        side: slot.side,
+        yaw: gYaw,
+        rx: gf.rx,
+        rz: gf.rz,
+        tx: gf.tx,
+        tz: gf.tz,
+        rapids: gf.rapids,
+        mooredX,
+        mooredZ,
+        mooredYaw,
+      });
+
+      // Solid Ghat pontoon + concrete stair collider!
+      chunk.colliders.push({
+        shape: 'obb',
+        kind: 'ghat',
+        x: gx,
+        z: gPosZ,
+        yaw: gYaw,
+        halfW: 7.0,
+        halfL: 4.8,
+        height: 4.5,
+      });
+      // Solid Moored Fishing Nouka collider!
+      chunk.colliders.push({
+        shape: 'obb',
+        kind: 'moored_boat',
+        x: mooredX,
+        z: mooredZ,
+        yaw: mooredYaw,
+        halfW: 1.35,
+        halfL: 3.7,
+        height: 2.3,
+      });
+    });
+
+    if (chunkIndex === 0) {
+      // Start Marina twin wooden piers (solid colliders!)
+      [
+        { dz: 85, side: -1 },
+        { dz: 120, side: 1 },
+      ].forEach(({ dz, side }) => {
+        const pf = this.getSampleAtZ(START_Z - dz);
+        const px = pf.x + pf.rx * side * (pf.halfWidth - 3.2);
+        const pz = pf.z + pf.rz * side * (pf.halfWidth - 3.2);
+        const pyaw = Math.atan2(-pf.rx * side, -pf.rz * side);
+        chunk.colliders.push({
+          shape: 'obb',
+          kind: 'pier',
+          x: px,
+          z: pz,
+          yaw: pyaw,
+          halfW: 5.5,
+          halfL: 2.6,
+          height: 3.2,
+        });
       });
     }
 
-    // Build whirlpools (s = normalized spline t, offset = fraction of halfWidth)
-    this.whirlpools = [
-      this._placeFeature(0.24, -0.38, 10.0, 1, 0.95),
-      this._placeFeature(0.41, 0.36, 11.0, -1, 1.0),
-      this._placeFeature(0.70, -0.28, 11.5, 1, 1.15),
-      this._placeFeature(0.77, 0.34, 10.5, -1, 1.1),
-      this._placeFeature(0.86, -0.32, 10.0, 1, 0.95),
-    ];
+    // Ferry crossing markers (used by chunk traffic)
+    if (theme === 'ferry_village') {
+      chunk.ferryCrossings.push({ z: zFromU(0.50), kind: 'ferry' });
+    } else if (chunkIndex > 0 && rand() < 0.65) {
+      const fz = zFromU(0.32 + rand() * 0.36);
+      if (chunk.bridges.every((br) => Math.abs(br.z - fz) > 85)) {
+        chunk.ferryCrossings.push({ z: fz, kind: rand() < 0.55 ? 'ferry' : 'tugboat' });
+      }
+    }
 
-    // Build floating timber jump ramps
-    this.ramps = [
-      this._placeRamp(0.16, 0.12, 12.0, 6.0, 2.6),
-      this._placeRamp(0.35, -0.18, 12.5, 6.2, 2.8),
-      this._placeRamp(0.57, 0.22, 12.5, 6.2, 2.9),
-      this._placeRamp(0.81, -0.10, 13.0, 6.5, 3.1),
-      this._placeRamp(0.90, 0.15, 12.0, 6.2, 2.7),
-    ];
+    // Delta Lighthouse in lighthouse themes or Race final chunk
+    if (theme === 'lighthouse_delta' || theme === 'lighthouse_finish') {
+      const lz = zFromU(theme === 'lighthouse_finish' ? 0.86 : 0.72);
+      const lf = this.getSampleAtZ(lz);
+      const side = rand() > 0.5 ? 1 : -1;
+      chunk.lighthouse = {
+        x: lf.x + lf.rx * side * (lf.halfWidth + 9),
+        z: lf.z + lf.rz * side * (lf.halfWidth + 9),
+        side,
+      };
+    }
 
-    // Build 16 sequential checkpoint gates from launch straight to lighthouse basin
-    const gateOffsets = [
-      0, 0.20, -0.24, 0.16, -0.10, 0.22, -0.18, 0.05,
-      -0.22, 0.14, -0.05, 0.24, -0.18, 0.08, -0.14, 0.0,
-    ];
-    this.gates = [];
-    for (let i = 0; i < 16; i++) {
-      const t = 0.085 + (i / 15) * 0.855;
-      const f = this.getSampleAt(t);
-      const lat = gateOffsets[i] * f.halfWidth * 0.78;
-      const x = f.x + f.rx * lat;
-      const z = f.z + f.rz * lat;
-      const halfSpan = Math.min(15.0, Math.max(10.5, f.halfWidth * 0.38));
-      this.gates.push({
-        index: i,
-        t,
-        x,
-        z,
+    // 3. Checkpoint Gates (5 per chunk in infinite mode; exact 16 gates across 3 chunks in Race mode!)
+    const gateUs = [];
+    if (!this.infinite) {
+      // Distribute 16 gates evenly from z = -85 to z = -(RACE_CHUNKS*CHUNK_LENGTH - 220)
+      const firstZ = START_Z - 200;
+      const lastZ = START_Z - RACE_CHUNKS * CHUNK_LENGTH + 180;
+      for (let g = 0; g < RACE_TOTAL_GATES; g++) {
+        const gz = firstZ + (g / (RACE_TOTAL_GATES - 1)) * (lastZ - firstZ);
+        if (gz <= zStart && gz > zEnd) {
+          gateUs.push({ index: g, z: gz, isFinish: g === RACE_TOTAL_GATES - 1 });
+        }
+      }
+    } else {
+      const gatesInChunk = 5;
+      for (let i = 0; i < gatesInChunk; i++) {
+        const u = chunkIndex === 0 ? 0.22 + i * 0.175 : 0.10 + i * 0.195;
+        const gz = zFromU(u);
+        gateUs.push({ index: this.totalGatesGenerated + i, z: gz, isFinish: false });
+      }
+      this.totalGatesGenerated += gatesInChunk;
+    }
+
+    for (const gu of gateUs) {
+      const f = this.getSampleAtZ(gu.z);
+      const nearBridge = chunk.bridges.some((br) => Math.abs(br.z - gu.z) < 42);
+      const latFrac = gu.isFinish || nearBridge ? 0 : (rand() - 0.5) * 0.42;
+      const lat = latFrac * f.halfWidth;
+      const gx = f.x + f.rx * lat;
+      const gz = f.z + f.rz * lat;
+      const halfSpan = Math.min(15.2, Math.max(10.8, f.halfWidth * 0.36));
+      const yaw = Math.atan2(f.tx, f.tz);
+
+      const gateObj = {
+        index: gu.index,
+        chunkIndex,
+        t: f.t,
+        x: gx,
+        z: gz,
         tx: f.tx,
         tz: f.tz,
         rx: f.rx,
         rz: f.rz,
         halfSpan,
         rapids: f.rapids,
-        yaw: Math.atan2(f.tx, f.tz),
-        isFinish: i === 15,
+        yaw,
+        isFinish: gu.isFinish,
+      };
+      chunk.gates.push(gateObj);
+
+      // Register BOTH steel gate buoys as real solid colliders!
+      for (const side of [-1, 1]) {
+        chunk.colliders.push({
+          shape: 'circle',
+          kind: 'gate_buoy',
+          x: gx + f.rx * side * halfSpan,
+          z: gz + f.rz * side * halfSpan,
+          radius: 1.45,
+          height: 5.0,
+        });
+      }
+    }
+
+    // 4. Swirling Whirlpools (2 per chunk, clear of gates & bridges)
+    for (let i = 0; i < 2; i++) {
+      const wu = 0.24 + i * 0.46 + (rand() - 0.5) * 0.14;
+      const wz = zFromU(wu);
+      if (chunkIndex === 0 && wu < 0.26) continue;
+      if (chunk.bridges.some((br) => Math.abs(br.z - wz) < 55)) continue;
+      const wf = this.getSampleAtZ(wz);
+      const side = (i + chunkIndex) % 2 === 0 ? -1 : 1;
+      const lat = side * (0.28 + rand() * 0.16) * wf.halfWidth;
+      const wx = wf.x + wf.rx * lat;
+      const wPosZ = wf.z + wf.rz * lat;
+      if (chunk.gates.some((g) => Math.hypot(wx - g.x, wPosZ - g.z) < 26)) continue;
+      chunk.whirlpools.push({
+        t: wf.t,
+        x: wx,
+        z: wPosZ,
+        radius: 9.5 + rand() * 2.5,
+        spinDir: side,
+        strength: 0.92 + rand() * 0.24,
       });
     }
 
-    // Key crossing/bridge locations (used by landmarks, traffic, radar & terrain!)
-    this.landmarks = {
-      startT: 0.045,
-      stoneBridgeT: 0.30,
-      villageT: 0.45,
-      ferryCrossingT: 0.48,
-      suspensionBridgeT: 0.62,
-      lighthouseT: 0.945,
-    };
+    // 5. Catamaran Stunt Jump Ramps (2 per chunk)
+    for (let i = 0; i < 2; i++) {
+      const ru = 0.30 + i * 0.42 + (rand() - 0.5) * 0.12;
+      const rz = zFromU(ru);
+      if (chunk.bridges.some((br) => Math.abs(br.z - rz) < 62)) continue;
+      const rf = this.getSampleAtZ(rz);
+      const lat = (rand() - 0.5) * 0.36 * rf.halfWidth;
+      const rx = rf.x + rf.rx * lat;
+      const rPosZ = rf.z + rf.rz * lat;
+      if (chunk.gates.some((g) => Math.hypot(rx - g.x, rPosZ - g.z) < 24)) continue;
+      if (chunk.whirlpools.some((w) => Math.hypot(rx - w.x, rPosZ - w.z) < w.radius + 16)) continue;
+      chunk.ramps.push({
+        t: rf.t,
+        x: rx,
+        z: rPosZ,
+        tx: rf.tx,
+        tz: rf.tz,
+        rx: rf.rx,
+        rz: rf.rz,
+        yaw: Math.atan2(rf.tx, rf.tz),
+        length: 12.4,
+        width: 6.2,
+        peakHeight: 2.75 + rand() * 0.35,
+      });
+    }
 
-    // Fast spatial hash grid lookup for nearest river spline sample
-    this.bounds = { minX: -260, maxX: 280, minZ: -2280, maxZ: 200 };
-    this.gridResX = 56;
-    this.gridResZ = 180;
-    this.nearestGrid = new Uint16Array(this.gridResX * this.gridResZ);
-    this._bakeNearestGrid();
+    // 6. Realistic Padma River Obstacles (Sandbar Chars, Sand Dredgers, Beacon Towers, Anchored Noukas)
+    const tryAddObstacle = (u, latFrac, kind) => {
+      if (chunkIndex === 0 && u < 0.24) return; // keep Marina Basin clear
+      const oz = zFromU(u);
+      const f = this.getSampleAtZ(oz);
+      const x = f.x + f.rx * latFrac * f.halfWidth;
+      const z = f.z + f.rz * latFrac * f.halfWidth;
 
-    // River boulders placed deterministically with generous fair clearances
-    this.boulders = this._generateRiverBoulders();
-  }
+      const radius = kind === 'sandbar' ? 6.4 : kind === 'dredger' ? 5.8 : kind === 'tower' ? 2.1 : kind === 'dinghy' ? 2.6 : 2.6;
+      const clearGate = chunk.gates.every((g) => Math.hypot(x - g.x, z - g.z) > 22 + radius);
+      const clearRamp = chunk.ramps.every((r) => Math.hypot(x - r.x, z - r.z) > 22 + radius);
+      const clearWhirl = chunk.whirlpools.every((w) => Math.hypot(x - w.x, z - w.z) > w.radius + radius + 6);
+      const clearBridge = chunk.bridges.every((br) => Math.abs(br.z - oz) > 65);
+      const clearFerry = chunk.ferryCrossings.every((fc) => Math.abs(fc.z - oz) > 52);
+      const clearGhat = chunk.ghats.every((gh) => Math.hypot(x - gh.x, z - gh.z) > 24 + radius);
+      const clearOther = chunk.obstacles.every((o) => Math.hypot(x - o.x, z - o.z) > o.radius + radius + 12);
+      if (!clearGate || !clearRamp || !clearWhirl || !clearBridge || !clearFerry || !clearGhat || !clearOther) return;
 
-  _placeFeature(t, latFrac, radius, spinDir, strength) {
-    const f = this.getSampleAt(t);
-    const lat = latFrac * f.halfWidth;
-    return {
-      t,
-      x: f.x + f.rx * lat,
-      z: f.z + f.rz * lat,
-      radius,
-      spinDir,
-      strength,
-    };
-  }
+      const yaw = Math.atan2(f.tx, f.tz) + (rand() - 0.5) * 0.32;
+      const rotY = rand() * Math.PI * 2;
+      chunk.obstacles.push({ t: f.t, x, z, radius, kind, rapids: f.rapids, yaw, rotY });
 
-  _placeRamp(t, latFrac, length, width, peakHeight) {
-    const f = this.getSampleAt(t);
-    const lat = latFrac * f.halfWidth;
-    return {
-      t,
-      x: f.x + f.rx * lat,
-      z: f.z + f.rz * lat,
-      tx: f.tx,
-      tz: f.tz,
-      rx: f.rx,
-      rz: f.rz,
-      yaw: Math.atan2(f.tx, f.tz),
-      length,
-      width,
-      peakHeight,
-    };
-  }
-
-  _bakeNearestGrid() {
-    const { minX, maxX, minZ, maxZ } = this.bounds;
-    const dx = (maxX - minX) / (this.gridResX - 1);
-    const dz = (maxZ - minZ) / (this.gridResZ - 1);
-    for (let gz = 0; gz < this.gridResZ; gz++) {
-      const z = minZ + gz * dz;
-      for (let gx = 0; gx < this.gridResX; gx++) {
-        const x = minX + gx * dx;
-        let best = 0;
-        let bestD2 = Infinity;
-        for (let i = 0; i <= this.sampleCount; i++) {
-          const s = this.samples[i];
-          const d2 = (x - s.x) * (x - s.x) + (z - s.z) * (z - s.z);
-          if (d2 < bestD2) {
-            bestD2 = d2;
-            best = i;
-          }
-        }
-        this.nearestGrid[gz * this.gridResX + gx] = best;
+      // Register EXACT visual-footprint collider (zero clipping!)
+      if (kind === 'sandbar') {
+        chunk.colliders.push({
+          shape: 'obb',
+          kind: 'sandbar',
+          x,
+          z,
+          yaw,
+          halfW: 5.8,
+          halfL: 7.4,
+          height: 2.5,
+        });
+      } else if (kind === 'dredger') {
+        chunk.colliders.push({
+          shape: 'obb',
+          kind: 'dredger',
+          x,
+          z,
+          yaw,
+          halfW: 2.5,
+          halfL: 8.2,
+          height: 4.8,
+        });
+      } else if (kind === 'dinghy') {
+        chunk.colliders.push({
+          shape: 'obb',
+          kind: 'dinghy',
+          x,
+          z,
+          yaw,
+          halfW: 1.35,
+          halfL: 3.75,
+          height: 2.3,
+        });
+      } else if (kind === 'tower') {
+        chunk.colliders.push({
+          shape: 'circle',
+          kind: 'tower',
+          x,
+          z,
+          radius: 2.25,
+          height: 9.2,
+        });
+      } else {
+        chunk.colliders.push({
+          shape: 'circle',
+          kind: 'outcrop',
+          x,
+          z,
+          radius: radius * 0.96,
+          height: 3.5,
+        });
       }
+    };
+
+    const charCount = theme === 'char_archipelago' ? 5 : 3;
+    for (let i = 0; i < charCount; i++) {
+      const u = 0.14 + (i / charCount) * 0.78 + (rand() - 0.5) * 0.08;
+      const side = (i + chunkIndex) % 2 === 0 ? -1 : 1;
+      tryAddObstacle(u, side * (0.34 + rand() * 0.18), 'sandbar');
+    }
+    for (let i = 0; i < 2; i++) {
+      const u = 0.22 + i * 0.48 + (rand() - 0.5) * 0.12;
+      const side = (i + chunkIndex + 1) % 2 === 0 ? -1 : 1;
+      tryAddObstacle(u, side * (0.40 + rand() * 0.14), 'dredger');
+    }
+    for (let i = 0; i < 3; i++) {
+      const u = 0.16 + i * 0.30 + (rand() - 0.5) * 0.08;
+      const side = i % 2 === 0 ? 1 : -1;
+      tryAddObstacle(u, side * (0.28 + rand() * 0.14), 'tower');
+    }
+    for (let i = 0; i < 2; i++) {
+      const u = 0.26 + i * 0.44 + (rand() - 0.5) * 0.10;
+      const side = i % 2 === 0 ? -1 : 1;
+      tryAddObstacle(u, side * (0.48 + rand() * 0.10), 'dinghy');
+    }
+    if (biome === 0) {
+      // Only 1-2 cliff-foot outcrops tightly tucked against Gorge walls
+      for (let i = 0; i < 2; i++) {
+        const u = 0.32 + i * 0.40;
+        tryAddObstacle(u, (i % 2 === 0 ? 1 : -1) * 0.70, 'outcrop');
+      }
+    }
+
+    // 7. Pickups (Gold Coins, Fuel Cans, Repair Lifebuoys, Hydro-Nitro Pods) & Boost Rings
+    const isClearOfColliders = (px, pz, pad = 4.0) =>
+      chunk.colliders.every((c) => {
+        const r = c.shape === 'circle' ? c.radius : Math.max(c.halfW, c.halfL);
+        return Math.hypot(px - c.x, pz - c.z) > r + pad;
+      });
+
+    for (let i = 0; i < 14; i++) {
+      const u = (chunkIndex === 0 ? 0.18 : 0.05) + (i / 14) * (chunkIndex === 0 ? 0.78 : 0.90);
+      const f = this.getSampleAtZ(zFromU(u));
+      const lat = Math.sin(u * Math.PI * 3.5 + chunkIndex * 1.4) * 0.32 * f.halfWidth;
+      const px = f.x + f.rx * lat;
+      const pz = f.z + f.rz * lat;
+      if (isClearOfColliders(px, pz, 3.2)) {
+        chunk.pickups.push({ type: 'coin', x: px, z: pz, rapids: f.rapids, value: 10 });
+      }
+    }
+    for (let i = 0; i < 4; i++) {
+      const u = 0.20 + i * 0.21;
+      const f = this.getSampleAtZ(zFromU(u));
+      const lat = (i % 2 === 0 ? -0.26 : 0.26) * f.halfWidth;
+      const px = f.x + f.rx * lat;
+      const pz = f.z + f.rz * lat;
+      if (isClearOfColliders(px, pz, 3.5)) {
+        chunk.pickups.push({ type: i % 2 === 0 ? 'fuel' : 'repair', x: px, z: pz, rapids: f.rapids, value: 44 });
+      }
+    }
+    for (let i = 0; i < 3; i++) {
+      const u = 0.26 + i * 0.28;
+      const f = this.getSampleAtZ(zFromU(u));
+      const lat = (i % 2 === 0 ? 0.15 : -0.16) * f.halfWidth;
+      const px = f.x + f.rx * lat;
+      const pz = f.z + f.rz * lat;
+      if (isClearOfColliders(px, pz, 3.5)) {
+        chunk.pickups.push({ type: 'nitro', x: px, z: pz, rapids: f.rapids, value: 50 });
+      }
+    }
+    for (let i = 0; i < 2; i++) {
+      const u = 0.36 + i * 0.42;
+      const f = this.getSampleAtZ(zFromU(u));
+      const lat = (i % 2 === 0 ? -0.12 : 0.14) * f.halfWidth;
+      const px = f.x + f.rx * lat;
+      const pz = f.z + f.rz * lat;
+      if (isClearOfColliders(px, pz, 5.0)) {
+        chunk.boostRings.push({ x: px, z: pz, yaw: Math.atan2(f.tx, f.tz), radius: 5.4, cooldown: 0 });
+      }
+    }
+
+    this.chunks.set(chunkIndex, chunk);
+    this.activeChunkOrder.push(chunkIndex);
+    this.activeChunkOrder.sort((a, b) => a - b);
+    this.nextChunkIndex = Math.max(this.nextChunkIndex, chunkIndex + 1);
+    this.frontierZ = Math.min(this.frontierZ, zEnd);
+    this._rebuildActiveViews();
+    return chunk;
+  }
+
+  retireChunk(chunkIndex) {
+    if (!this.chunks.has(chunkIndex)) return;
+    this.chunks.delete(chunkIndex);
+    this.activeChunkOrder = this.activeChunkOrder.filter((id) => id !== chunkIndex);
+    this._rebuildActiveViews();
+
+    // Trim old spline samples well behind the oldest active chunk to keep RAM O(1) forever!
+    const oldestChunk = this.activeChunkOrder.length > 0 ? this.activeChunkOrder[0] : 0;
+    const keepFromSample = Math.max(0, (oldestChunk - 1) * SAMPLES_PER_CHUNK);
+    if (keepFromSample > this.sampleOffset + SAMPLES_PER_CHUNK) {
+      const drop = keepFromSample - this.sampleOffset;
+      this.samples.splice(0, drop);
+      this.sampleOffset += drop;
     }
   }
 
-  getSampleAt(t) {
-    const clamped = Math.max(0, Math.min(1, t));
-    const idx = clamped * this.sampleCount;
-    const i0 = Math.floor(idx);
-    const i1 = Math.min(this.sampleCount, i0 + 1);
-    const frac = idx - i0;
+  _rebuildActiveViews() {
+    this.gates = [];
+    this.whirlpools = [];
+    this.ramps = [];
+    this.obstacles = [];
+    this.colliders = [];
+    for (const id of this.activeChunkOrder) {
+      const ch = this.chunks.get(id);
+      if (!ch) continue;
+      this.gates.push(...ch.gates);
+      this.whirlpools.push(...ch.whirlpools);
+      this.ramps.push(...ch.ramps);
+      this.obstacles.push(...ch.obstacles);
+      this.colliders.push(...ch.colliders);
+    }
+    this.boulders = this.obstacles;
+  }
+
+  getGateByIndex(idx) {
+    return this.gates.find((g) => g.index === idx) || this.gates[this.gates.length - 1] || null;
+  }
+
+  getSampleAtZ(z) {
+    const rawIdx = (START_Z - z) / SAMPLE_STEP_Z;
+    const maxGlobal = this.sampleOffset + this.samples.length - 1;
+    const clampedGlobal = THREE.MathUtils.clamp(rawIdx, this.sampleOffset, maxGlobal);
+    const localF = clampedGlobal - this.sampleOffset;
+    const i0 = Math.floor(localF);
+    const i1 = Math.min(this.samples.length - 1, i0 + 1);
+    const frac = localF - i0;
     const a = this.samples[i0];
     const b = this.samples[i1];
+    if (!a) return this._sampleSplineAtZ(z);
+    if (!b || frac <= 0.0001) return a;
     return {
-      t: clamped,
+      t: a.t + (b.t - a.t) * frac,
+      progressM: a.progressM + (b.progressM - a.progressM) * frac,
       x: a.x + (b.x - a.x) * frac,
       z: a.z + (b.z - a.z) * frac,
       tx: a.tx + (b.tx - a.tx) * frac,
@@ -215,28 +787,38 @@ export class RiverWorldData {
     };
   }
 
+  getSampleAt(t) {
+    const z = START_Z - Math.max(0, t) * this.courseLength;
+    return this.getSampleAtZ(z);
+  }
+
   /**
-   * O(1) query for river frame & signed distance at any world (x, z).
+   * O(1) exact river frame & signed distance query anywhere along the infinite river!
    */
   query(x, z) {
-    const { minX, maxX, minZ, maxZ } = this.bounds;
-    const gx = Math.max(0, Math.min(this.gridResX - 1, Math.round(((x - minX) / (maxX - minX)) * (this.gridResX - 1))));
-    const gz = Math.max(0, Math.min(this.gridResZ - 1, Math.round(((z - minZ) / (maxZ - minZ)) * (this.gridResZ - 1))));
-    let best = this.nearestGrid[gz * this.gridResX + gx];
+    const safeX = Number.isFinite(x) ? x : 0;
+    const safeZ = Number.isFinite(z) ? z : START_Z;
+    const rawIdx = Math.round((START_Z - safeZ) / SAMPLE_STEP_Z);
+    const localCenter = Math.max(0, Math.min(this.samples.length - 1, rawIdx - this.sampleOffset));
+    const iStart = Math.max(0, localCenter - 10);
+    const iEnd = Math.min(this.samples.length - 1, localCenter + 10);
+
+    let best = localCenter;
     let bestD2 = Infinity;
-    const iStart = Math.max(0, best - 6);
-    const iEnd = Math.min(this.sampleCount, best + 6);
     for (let i = iStart; i <= iEnd; i++) {
       const s = this.samples[i];
-      const d2 = (x - s.x) * (x - s.x) + (z - s.z) * (z - s.z);
+      const dx = safeX - s.x;
+      const dz = safeZ - s.z;
+      const d2 = dx * dx + dz * dz;
       if (d2 < bestD2) {
         bestD2 = d2;
         best = i;
       }
     }
-    const s = this.samples[best];
-    const relX = x - s.x;
-    const relZ = z - s.z;
+
+    const s = this.samples[best] || this.samples[0];
+    const relX = safeX - s.x;
+    const relZ = safeZ - s.z;
     const signedDist = relX * s.rx + relZ * s.rz; // >0 right bank, <0 left bank
     const absDist = Math.abs(signedDist);
     const edgeRatio = absDist / s.halfWidth;
@@ -247,6 +829,7 @@ export class RiverWorldData {
 
     return {
       t: s.t,
+      progressM: s.progressM,
       signedDist,
       absDist,
       edgeRatio,
@@ -266,11 +849,12 @@ export class RiverWorldData {
   }
 
   /**
-   * Sculpted terrain heightfield for riverbeds, sandy beaches, lush banks, and dramatic canyon cliffs.
+   * Sculpted terrain heightfield for riverbeds, sandy beaches, lush banks, and dramatic cliffs.
+   * Continuous across infinite chunk boundaries!
    */
   getTerrainHeight(x, z) {
     const q = this.query(x, z);
-    const { edgeRatio, t, biome } = q;
+    const { edgeRatio, biome } = q;
 
     const n1 = Math.sin(x * 0.017 + z * 0.013) * Math.cos(z * 0.019 - x * 0.011);
     const n2 = Math.sin(x * 0.043 - z * 0.037) * 0.5 + Math.cos(z * 0.051 + x * 0.029) * 0.5;
@@ -288,21 +872,30 @@ export class RiverWorldData {
     }
 
     const out = edgeRatio - 1.18;
-    const villageFlatten = Math.exp(-Math.pow((t - 0.45) / 0.075, 2));
-    const marinaFlatten = Math.exp(-Math.pow((t - 0.045) / 0.065, 2));
-    const flatFactor = 1.0 - 0.72 * Math.max(villageFlatten, marinaFlatten);
+    const marinaFlatten = Math.exp(-Math.pow((z - (START_Z - 95)) / 145, 2));
+    const flatFactor = 1.0 - 0.72 * marinaFlatten;
 
-    const gorgeBoost = biome === 0 ? 1.42 : biome === 1 ? 1.02 : 0.84;
-    const bankSlope = Math.pow(Math.min(out, 4.5), 1.32) * 13.5 * gorgeBoost * flatFactor;
-    const hills = (n1 * 8.8 + n2 * 4.6 + n3 * 1.9) * Math.min(1, out * 0.7) * gorgeBoost;
-    const outerPeak = Math.max(0, out - 1.9) * 11.2 * (0.6 + 0.5 * (n1 + 1) * 0.5);
+    const gorgeBoost = biome === 0 ? 1.40 : biome === 1 ? 1.00 : 0.82;
+    const bankSlope = Math.pow(Math.min(out, 4.5), 1.32) * 13.0 * gorgeBoost * flatFactor;
+    const hills = (n1 * 8.6 + n2 * 4.4 + n3 * 1.9) * Math.min(1, out * 0.7) * gorgeBoost;
+    const outerPeak = Math.max(0, out - 1.9) * 10.8 * (0.6 + 0.5 * (n1 + 1) * 0.5);
 
     return 1.8 + bankSlope + hills + outerPeak;
   }
 
-  /**
-   * Finite-difference slope magnitude (rise/run) for grounding foliage naturally.
-   */
+  getTerrainNormal(x, z) {
+    const e = 2.6;
+    const hL = this.getTerrainHeight(x - e, z);
+    const hR = this.getTerrainHeight(x + e, z);
+    const hD = this.getTerrainHeight(x, z - e);
+    const hU = this.getTerrainHeight(x, z + e);
+    const nx = hL - hR;
+    const ny = 2 * e;
+    const nz = hD - hU;
+    const inv = 1 / (Math.hypot(nx, ny, nz) || 1);
+    return [nx * inv, ny * inv, nz * inv];
+  }
+
   getTerrainSlope(x, z) {
     const e = 2.5;
     const dx = (this.getTerrainHeight(x + e, z) - this.getTerrainHeight(x - e, z)) / (2 * e);
@@ -319,73 +912,9 @@ export class RiverWorldData {
       if (Math.abs(lat) <= r.width * 0.55 && Math.abs(fwd) <= r.length * 0.54) {
         const u = (fwd + r.length * 0.5) / r.length;
         const height = Math.pow(Math.max(0, Math.min(1, u)), 1.12) * r.peakHeight;
-        return { ramp: r, u, height, slope: r.peakHeight / r.length };
+        return { ramp: r, u, fwd, lat, height, slope: r.peakHeight / r.length };
       }
     }
     return null;
-  }
-
-  _generateRiverBoulders() {
-    const obstacles = [];
-    let seed = 133742;
-    const rand = () => {
-      seed = (seed * 16807) % 2147483647;
-      return (seed - 1) / 2147483646;
-    };
-
-    const tryAdd = (t, latFrac, radius, kind) => {
-      const f = this.getSampleAt(t);
-      const x = f.x + f.rx * latFrac * f.halfWidth;
-      const z = f.z + f.rz * latFrac * f.halfWidth;
-      const clearGate = this.gates.every((g) => Math.hypot(x - g.x, z - g.z) > 18 + radius);
-      const clearRamp = this.ramps.every((r) => Math.hypot(x - r.x, z - r.z) > 19 + radius);
-      const clearWhirl = this.whirlpools.every((w) => Math.hypot(x - w.x, z - w.z) > w.radius + radius + 5);
-      const clearFerry = Math.abs(t - 0.48) > 0.028 && Math.abs(t - 0.83) > 0.024;
-      const clearBridges = Math.abs(t - 0.30) > 0.022 && Math.abs(t - 0.62) > 0.022;
-      const clearOther = obstacles.every((o) => Math.hypot(x - o.x, z - o.z) > o.radius + radius + 9);
-      if (!clearGate || !clearRamp || !clearWhirl || !clearFerry || !clearBridges || !clearOther) return;
-
-      obstacles.push({
-        t,
-        x,
-        z,
-        radius,
-        kind,
-        rapids: f.rapids,
-        yaw: Math.atan2(f.tx, f.tz) + (rand() - 0.5) * 0.35,
-        rotY: rand() * Math.PI * 2,
-      });
-    };
-
-    // 1. Alluvial Padma Sandbar Chars (চর) with Kashful reeds & warning pennants
-    [
-      [0.145, -0.44], [0.265, 0.46], [0.375, -0.42], [0.535, 0.44],
-      [0.665, -0.40], [0.765, 0.45], [0.885, -0.42],
-    ].forEach(([t, lf]) => tryAdd(t, lf, 5.2, 'sandbar'));
-
-    // 2. Anchored Industrial Padma Sand Dredgers + Floating Suction Pipelines
-    [
-      [0.205, 0.48], [0.435, -0.46], [0.585, -0.48], [0.725, -0.46], [0.862, 0.46],
-    ].forEach(([t, lf]) => tryAdd(t, lf, 4.6, 'dredger'));
-
-    // 3. Steel Lattice Maritime Channel Marker Beacon Towers
-    [
-      [0.115, 0.36], [0.232, -0.35], [0.338, 0.34], [0.415, 0.35],
-      [0.515, -0.34], [0.648, 0.36], [0.745, -0.34], [0.912, 0.34],
-    ].forEach(([t, lf]) => tryAdd(t, lf, 2.0, 'tower'));
-
-    // 4. Anchored Traditional Bengal Fishing Noukas casting dip-nets along eddies
-    [
-      [0.175, -0.54], [0.322, -0.50], [0.455, 0.54],
-      [0.562, 0.52], [0.688, 0.50], [0.798, -0.52],
-    ].forEach(([t, lf]) => tryAdd(t, lf, 2.25, 'dinghy'));
-
-    // 5. Only 4 natural cliff-foot outcrops tucked tightly against upper Gorge walls (zero mid-river rocks!)
-    [
-      [0.132, 0.68], [0.192, -0.68], [0.252, -0.66], [0.282, 0.66],
-    ].forEach(([t, lf]) => tryAdd(t, lf, 2.6, 'outcrop'));
-
-    this.obstacles = obstacles;
-    return obstacles;
   }
 }

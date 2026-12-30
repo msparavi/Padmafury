@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { START_Z } from './riverSpline.js';
 
 /**
  * Synchronized CPU + GPU Gerstner/FBM flowing river wave model.
@@ -15,92 +16,26 @@ export function evaluateRiverWave(x, z, t, rapids = 0.15, waveScale = 1.0) {
 }
 
 /**
- * Creates the sculpted PBR river valley & delta char terrain mesh.
+ * Creates a single shared PBR terrain material reused across all infinite chunks
+ * (0 shader recompilations when streaming new chunks!).
  */
-export function createTerrainMesh(river, assets) {
-  const { minX, maxX, minZ, maxZ } = river.bounds;
-  const segX = 88;
-  const segZ = 200;
-  const sizeX = maxX - minX;
-  const sizeZ = maxZ - minZ;
-
-  const geo = new THREE.PlaneGeometry(sizeX, sizeZ, segX, segZ);
-  geo.rotateX(-Math.PI / 2);
-  geo.translate((minX + maxX) * 0.5, 0, (minZ + maxZ) * 0.5);
-
-  const pos = geo.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const z = pos.getZ(i);
-    pos.setY(i, river.getTerrainHeight(x, z));
-  }
-
-  geo.computeVertexNormals();
-  const norm = geo.attributes.normal;
-  const colors = new Float32Array(pos.count * 3);
-
-  const cBed = new THREE.Color(0x1a322d);
-  const cWetSilt = new THREE.Color(0x6f5f45);
-  const cCharSand = new THREE.Color(0xd7c39a);
-  const cGrassLush = new THREE.Color(0x356e31);
-  const cGrassDelta = new THREE.Color(0x2c662e);
-  const cCanopyMoss = new THREE.Color(0x265229);
-  const cCliff = new THREE.Color(0x68655c);
-  const cCliffDark = new THREE.Color(0x474a47);
-  const cPeak = new THREE.Color(0x7d8078);
-  const tmp = new THREE.Color();
-
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const ny = norm.getY(i);
-    const steep = THREE.MathUtils.clamp((0.88 - ny) / 0.34, 0, 1);
-
-    const q = river.query(x, z);
-    const n1 = Math.sin(x * 0.065 + z * 0.042) * Math.cos(z * 0.058 - x * 0.031) * 0.5 + 0.5;
-    const strata = Math.sin(y * 0.55 + x * 0.04) * 0.5 + 0.5;
-
-    if (y < -0.5) {
-      tmp.copy(cBed).lerp(cWetSilt, THREE.MathUtils.clamp((y + 4.2) / 3.7, 0, 1) * 0.58);
-    } else if (y < 0.85) {
-      tmp.copy(cWetSilt).lerp(cCharSand, THREE.MathUtils.clamp((y + 0.5) / 1.35, 0, 1));
-    } else if (y < 2.4) {
-      const grassBase = q.biome === 2 ? cGrassDelta : cGrassLush;
-      tmp.copy(cCharSand).lerp(grassBase, THREE.MathUtils.clamp((y - 0.85) / 1.55, 0, 1));
-    } else if (y < 18) {
-      const grassBase = q.biome === 2 ? cGrassDelta : cGrassLush;
-      tmp.copy(grassBase).lerp(cCanopyMoss, n1 * 0.55);
-      const rockCol = cCliffDark.clone().lerp(cCliff, strata);
-      tmp.lerp(rockCol, steep * 0.82);
-      tmp.offsetHSL(0, (n1 - 0.5) * 0.05, (n1 - 0.5) * 0.07);
-    } else if (y < 42) {
-      const rockCol = cCliffDark.clone().lerp(cCliff, strata);
-      tmp.copy(rockCol).lerp(cCanopyMoss, (1 - steep) * 0.66 + n1 * 0.18);
-    } else {
-      tmp.copy(cCliff).lerp(cPeak, THREE.MathUtils.clamp((y - 42) / 22, 0, 1));
-      tmp.lerp(cCanopyMoss, (1 - steep) * 0.25);
-    }
-
-    colors[i * 3] = tmp.r;
-    colors[i * 3 + 1] = tmp.g;
-    colors[i * 3 + 2] = tmp.b;
-  }
-
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-
+export function createSharedTerrainMaterial(assets) {
   const grassTex = assets.textures.get('grass_diff');
   const grassNor = assets.textures.get('grass_nor');
   if (grassTex) {
-    grassTex.repeat.set(42, 140);
+    grassTex.wrapS = THREE.RepeatWrapping;
+    grassTex.wrapT = THREE.RepeatWrapping;
+    grassTex.repeat.set(1, 1);
     grassTex.needsUpdate = true;
   }
   if (grassNor) {
-    grassNor.repeat.set(42, 140);
+    grassNor.wrapS = THREE.RepeatWrapping;
+    grassNor.wrapT = THREE.RepeatWrapping;
+    grassNor.repeat.set(1, 1);
     grassNor.needsUpdate = true;
   }
 
-  const mat = new THREE.MeshStandardMaterial({
+  return new THREE.MeshStandardMaterial({
     vertexColors: true,
     map: grassTex || null,
     normalMap: grassNor || null,
@@ -109,57 +44,127 @@ export function createTerrainMesh(river, assets) {
     metalness: 0.02,
     envMapIntensity: 0.62,
   });
-
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.receiveShadow = true;
-  mesh.castShadow = false;
-  mesh.name = 'RiverValleyTerrain';
-  return mesh;
 }
 
+// Non-uniform lateral offsets clustered near shorelines for crisp sandbanks & steep canyon cliffs!
+const LATERAL_STOPS = [
+  -255, -205, -162, -126, -98, -76, -60, -48, -39, -31, -23, -15, -7,
+  0,
+  7, 15, 23, 31, 39, 48, 60, 76, 98, 126, 162, 205, 255,
+];
+
+const cBed = new THREE.Color(0x1a322d);
+const cWetSilt = new THREE.Color(0x6f5f45);
+const cCharSand = new THREE.Color(0xd7c39a);
+const cGrassLush = new THREE.Color(0x356e31);
+const cGrassDelta = new THREE.Color(0x2c662e);
+const cCanopyMoss = new THREE.Color(0x265229);
+const cCliff = new THREE.Color(0x68655c);
+const cCliffDark = new THREE.Color(0x474a47);
+const cPeak = new THREE.Color(0x7d8078);
+const cTmp = new THREE.Color();
+const cRock = new THREE.Color();
+
 /**
- * Custom GLSL Animated Flowing River Water Mesh with Quality-Scalable Detail (1, 2, or 3 normal layers).
+ * Builds a seamless river-following PBR terrain chunk covering [chunk.zEnd, chunk.zStart].
+ * Uses analytic heightfield normals and world-space UVs so adjacent chunks stitch with ZERO seam!
  */
-export function createRiverWater(river, assets, initialWeather) {
-  const segLen = 250;
-  const segWid = 28;
-  const positions = [];
-  const uvs = [];
-  const meta = [];
+export function createChunkTerrainMesh(river, chunk, sharedMaterial) {
+  const segZ = 72;
+  const cols = LATERAL_STOPS.length;
+  const rows = segZ + 1;
+  const vertCount = rows * cols;
+
+  const positions = new Float32Array(vertCount * 3);
+  const normals = new Float32Array(vertCount * 3);
+  const uvs = new Float32Array(vertCount * 2);
+  const colors = new Float32Array(vertCount * 3);
   const indices = [];
 
-  for (let i = 0; i <= segLen; i++) {
-    const t = i / segLen;
-    const f = river.getSampleAt(t);
-    const extHalf = f.halfWidth + 15.0;
-    for (let j = 0; j <= segWid; j++) {
-      const v = (j / segWid) * 2 - 1;
-      const lat = v * extHalf;
-      const x = f.x + f.rx * lat;
-      const z = f.z + f.rz * lat;
-      positions.push(x, 0, z);
-      uvs.push(v * (extHalf / 24.0), t * (river.totalLength / 28.0));
-      meta.push(Math.abs(lat) / f.halfWidth, f.rapids, t);
+  for (let i = 0; i < rows; i++) {
+    const frac = i / segZ;
+    const wz = chunk.zStart + (chunk.zEnd - chunk.zStart) * frac;
+    const f = river.getSampleAtZ(wz);
+
+    for (let j = 0; j < cols; j++) {
+      const idx = i * cols + j;
+      const wx = f.x + LATERAL_STOPS[j];
+      const wy = river.getTerrainHeight(wx, wz);
+      const [nx, ny, nz] = river.getTerrainNormal(wx, wz);
+
+      positions[idx * 3] = wx;
+      positions[idx * 3 + 1] = wy;
+      positions[idx * 3 + 2] = wz;
+
+      normals[idx * 3] = nx;
+      normals[idx * 3 + 1] = ny;
+      normals[idx * 3 + 2] = nz;
+
+      uvs[idx * 2] = wx * 0.068;
+      uvs[idx * 2 + 1] = wz * 0.068;
+
+      const steep = THREE.MathUtils.clamp((0.88 - ny) / 0.34, 0, 1);
+      const n1 = Math.sin(wx * 0.065 + wz * 0.042) * Math.cos(wz * 0.058 - wx * 0.031) * 0.5 + 0.5;
+      const strata = Math.sin(wy * 0.55 + wx * 0.04) * 0.5 + 0.5;
+
+      if (wy < -0.5) {
+        cTmp.copy(cBed).lerp(cWetSilt, THREE.MathUtils.clamp((wy + 4.2) / 3.7, 0, 1) * 0.58);
+      } else if (wy < 0.85) {
+        cTmp.copy(cWetSilt).lerp(cCharSand, THREE.MathUtils.clamp((wy + 0.5) / 1.35, 0, 1));
+      } else if (wy < 2.4) {
+        const grassBase = f.biome === 2 ? cGrassDelta : cGrassLush;
+        cTmp.copy(cCharSand).lerp(grassBase, THREE.MathUtils.clamp((wy - 0.85) / 1.55, 0, 1));
+      } else if (wy < 18) {
+        const grassBase = f.biome === 2 ? cGrassDelta : cGrassLush;
+        cTmp.copy(grassBase).lerp(cCanopyMoss, n1 * 0.55);
+        cRock.copy(cCliffDark).lerp(cCliff, strata);
+        cTmp.lerp(cRock, steep * 0.82);
+        cTmp.offsetHSL(0, (n1 - 0.5) * 0.05, (n1 - 0.5) * 0.07);
+      } else if (wy < 42) {
+        cRock.copy(cCliffDark).lerp(cCliff, strata);
+        cTmp.copy(cRock).lerp(cCanopyMoss, (1 - steep) * 0.66 + n1 * 0.18);
+      } else {
+        cTmp.copy(cCliff).lerp(cPeak, THREE.MathUtils.clamp((wy - 42) / 22, 0, 1));
+        cTmp.lerp(cCanopyMoss, (1 - steep) * 0.25);
+      }
+
+      colors[idx * 3] = cTmp.r;
+      colors[idx * 3 + 1] = cTmp.g;
+      colors[idx * 3 + 2] = cTmp.b;
     }
   }
 
-  for (let i = 0; i < segLen; i++) {
-    for (let j = 0; j < segWid; j++) {
-      const a = i * (segWid + 1) + j;
+  for (let i = 0; i < segZ; i++) {
+    for (let j = 0; j < cols - 1; j++) {
+      const a = i * cols + j;
       const b = a + 1;
-      const c = a + (segWid + 1);
+      const c = a + cols;
       const d = c + 1;
+      // Winding order facing +Y (since i increases toward -Z and j increases toward +X)
       indices.push(a, b, c, b, d, c);
     }
   }
 
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geo.setAttribute('aMeta', new THREE.Float32BufferAttribute(meta, 3));
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.setIndex(indices);
-  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
 
+  const mesh = new THREE.Mesh(geo, sharedMaterial);
+  mesh.receiveShadow = true;
+  mesh.castShadow = false;
+  mesh.name = `RiverTerrainChunk_${chunk.index}`;
+  return mesh;
+}
+
+/**
+ * Creates the single shared GLSL animated flowing water ShaderMaterial + uniforms
+ * reused across every streamed water chunk (0 mid-game shader recompiles!).
+ */
+export function createSharedWaterMaterial(assets, initialWeather) {
   const normalMap = assets.textures.get('waternormals') || assets.textures.get('flat_normal');
 
   const uniforms = {
@@ -179,7 +184,7 @@ export function createRiverWater(river, assets, initialWeather) {
     uFogDensity: { value: initialWeather.fogDensity },
   };
 
-  const mat = new THREE.ShaderMaterial({
+  const material = new THREE.ShaderMaterial({
     uniforms,
     transparent: true,
     depthWrite: true,
@@ -322,8 +327,57 @@ export function createRiverWater(river, assets, initialWeather) {
     `,
   });
 
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.name = 'PadmaRiverWater';
-  mesh.userData.uniforms = uniforms;
+  return { material, uniforms };
+}
+
+/**
+ * Builds a seamless flowing river water ribbon mesh for a single 900m chunk.
+ */
+export function createChunkWaterMesh(river, chunk, sharedMaterial) {
+  const segLen = 84;
+  const segWid = 22;
+  const positions = [];
+  const uvs = [];
+  const meta = [];
+  const indices = [];
+
+  for (let i = 0; i <= segLen; i++) {
+    const frac = i / segLen;
+    const wz = chunk.zStart + (chunk.zEnd - chunk.zStart) * frac;
+    const f = river.getSampleAtZ(wz);
+    const extHalf = f.halfWidth + 16.0;
+    const vWorld = (START_Z - wz) / 28.0;
+
+    for (let j = 0; j <= segWid; j++) {
+      const v = (j / segWid) * 2 - 1;
+      const lat = v * extHalf;
+      const x = f.x + f.rx * lat;
+      const z = f.z + f.rz * lat;
+      positions.push(x, 0, z);
+      uvs.push(v * (extHalf / 24.0), vWorld);
+      meta.push(Math.abs(lat) / f.halfWidth, f.rapids, f.t);
+    }
+  }
+
+  for (let i = 0; i < segLen; i++) {
+    for (let j = 0; j < segWid; j++) {
+      const a = i * (segWid + 1) + j;
+      const b = a + 1;
+      const c = a + (segWid + 1);
+      const d = c + 1;
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('aMeta', new THREE.Float32BufferAttribute(meta, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+
+  const mesh = new THREE.Mesh(geo, sharedMaterial);
+  mesh.name = `PadmaWaterChunk_${chunk.index}`;
   return mesh;
 }
