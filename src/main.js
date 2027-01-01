@@ -1015,6 +1015,7 @@ class PadmaFuryApp {
       };
       el.addEventListener('pointerup', finish);
       el.addEventListener('pointercancel', finish);
+      el.addEventListener('lostpointercapture', finish);
     };
     hold('t-gas', () => (this.touch.gasHeld = true), () => (this.touch.gasHeld = false));
     hold('t-brake', () => (this.touch.brakeHeld = true), () => (this.touch.brakeHeld = false));
@@ -1133,6 +1134,18 @@ class PadmaFuryApp {
       }
     }
 
+    for (const tp of this.world?.turboPads || []) {
+      if (tp.cooldown <= 0 && Math.hypot(this.physics.x - tp.x, this.physics.z - tp.z) < (tp.radius || 6.4)) {
+        tp.cooldown = 2.5;
+        this.physics.boost = Math.min(100, this.physics.boost + 35);
+        this.physics.vx += Math.sin(this.physics.yaw) * 22;
+        this.physics.vz += Math.cos(this.physics.yaw) * 22;
+        this.game.score += 150;
+        this.audio.playBoost();
+        this.hud.showBanner('TURBO PAD! +150', 0.9);
+      }
+    }
+
     if (this.game.mode === 'race') {
       let rank = 1;
       for (const rv of this.world?.rivals || []) {
@@ -1152,18 +1165,16 @@ class PadmaFuryApp {
     const p = this.physics;
     const speedMag = Math.hypot(p.vx, p.vz);
 
-    // Smooth eye-comfort camera heading: blends boat yaw with velocity direction and glides calmly
-    // so tapping Left/Right lets the boat carve smoothly inside the frame without whipping the horizon!
-    let desiredCamYaw = p.yaw;
-    if (speedMag > 6.5 && p.speed > 2.5) {
-      const velYaw = Math.atan2(p.vx, p.vz);
-      desiredCamYaw = lerpAngle(p.yaw, velYaw, 0.35);
-    }
-    const camYawRate = this.cameraMode === 'close' ? 4.4 : 3.4;
-    this.camYaw = lerpAngle(this.camYaw, desiredCamYaw, Math.min(1, dt * camYawRate));
+    // Direct, single-stage camera heading follow:
+    // Tracks boat yaw responsively without cascaded velYaw + double-lerp pendulum lag,
+    // so Left/Right taps respond on frame 1 and settle cleanly without horizon dizziness!
+    const camYawRate = this.cameraMode === 'close' ? 12.5 : 10.5;
+    this.camYaw = lerpAngle(this.camYaw, p.yaw, Math.min(1, dt * camYawRate));
 
     const cfx = Math.sin(this.camYaw);
     const cfz = Math.cos(this.camYaw);
+    const bfx = Math.sin(p.yaw);
+    const bfz = Math.cos(p.yaw);
     const portX = Math.cos(this.camYaw);
     const portZ = -Math.sin(this.camYaw);
     const fovOff = this.settings.values.fovOffset || 0;
@@ -1206,20 +1217,20 @@ class PadmaFuryApp {
         targetFov = 60 + fovOff + Math.min(12, (speedMag / 55) * 10) + (p.boosting ? 5 : 0);
 
         if (this.cameraMode === 'chase') {
-          const back = 13.4 + Math.min(3.5, speedMag * 0.055);
-          const up = 5.0 + Math.min(1.8, speedMag * 0.025);
-          this._targetPos.set(p.x - cfx * back, Math.max(2.2, p.y + up), p.z - cfz * back);
-          this._targetLook.set(p.x + cfx * 17, p.y + 1.3, p.z + cfz * 17);
+          const back = 13.0 + Math.min(3.2, speedMag * 0.052);
+          const up = 4.9 + Math.min(1.6, speedMag * 0.024);
+          this._targetPos.set(p.x - cfx * back, Math.max(2.3, p.y * 0.55 + up), p.z - cfz * back);
+          this._targetLook.set(p.x + bfx * 16.5, p.y * 0.55 + 1.35, p.z + bfz * 16.5);
         } else if (this.cameraMode === 'close') {
-          this._targetPos.set(p.x - cfx * 8.4, Math.max(1.6, p.y + 2.9), p.z - cfz * 8.4);
-          this._targetLook.set(p.x + cfx * 18, p.y + 1.15, p.z + cfz * 18);
+          this._targetPos.set(p.x - cfx * 8.2, Math.max(1.7, p.y * 0.55 + 2.85), p.z - cfz * 8.2);
+          this._targetLook.set(p.x + bfx * 17.5, p.y * 0.55 + 1.15, p.z + bfz * 17.5);
           targetFov += 4;
         } else if (this.cameraMode === 'side') {
-          this._targetPos.set(p.x - portX * 14.0 - cfx * 2.5, Math.max(2.2, p.y + 3.9), p.z - portZ * 14.0 - cfz * 2.5);
-          this._targetLook.set(p.x + cfx * 3.5, p.y + 1.0, p.z + cfz * 3.5);
+          this._targetPos.set(p.x - portX * 14.0 - cfx * 2.5, Math.max(2.2, p.y * 0.55 + 3.9), p.z - portZ * 14.0 - cfz * 2.5);
+          this._targetLook.set(p.x + bfx * 3.5, p.y * 0.55 + 1.0, p.z + bfz * 3.5);
         } else if (this.cameraMode === 'aerial') {
           this._targetPos.set(p.x - cfx * 20, 42, p.z - cfz * 20);
-          this._targetLook.set(p.x + cfx * 20, 0, p.z + cfz * 20);
+          this._targetLook.set(p.x + bfx * 20, 0, p.z + bfz * 20);
           targetFov = 58 + fovOff * 0.5;
         } else {
           const cy = Math.cos(this.orbit.pitch);
@@ -1228,11 +1239,17 @@ class PadmaFuryApp {
             Math.max(1.8, p.y + Math.sin(this.orbit.pitch) * this.orbit.dist + 2.0),
             p.z + Math.cos(this.orbit.yaw + p.yaw) * cy * this.orbit.dist
           );
-          this._targetLook.set(p.x, p.y + 1.1, p.z);
+          this._targetLook.set(p.x, p.y * 0.55 + 1.1, p.z);
         }
 
-        this.camPos.lerp(this._targetPos, Math.min(1, dt * 6.0));
-        this.camLook.lerp(this._targetLook, Math.min(1, dt * 6.8));
+        const xzFollow = Math.min(1, dt * 18.5);
+        const yFollow = Math.min(1, dt * 7.5);
+        this.camPos.x += (this._targetPos.x - this.camPos.x) * xzFollow;
+        this.camPos.z += (this._targetPos.z - this.camPos.z) * xzFollow;
+        this.camPos.y += (this._targetPos.y - this.camPos.y) * yFollow;
+        this.camLook.x += (this._targetLook.x - this.camLook.x) * xzFollow;
+        this.camLook.z += (this._targetLook.z - this.camLook.z) * xzFollow;
+        this.camLook.y += (this._targetLook.y - this.camLook.y) * yFollow;
       }
 
       const nextFov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 4.5));

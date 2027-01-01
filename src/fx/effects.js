@@ -40,17 +40,18 @@ export class EffectsSystem {
       map: ribbonTex,
       color: 0xf4fcff,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.0,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
     this.ribbonMesh = new THREE.Mesh(this.ribbonGeo, this.ribbonMat);
     this.ribbonMesh.frustumCulled = false;
     this.ribbonMesh.renderOrder = 2;
+    this.ribbonMesh.visible = false;
     scene.add(this.ribbonMesh);
     this.ribbonTimer = 0;
 
-    this.wakeCount = 34;
+    this.wakeCount = 40;
     this.wakePool = [];
     this.wakeCursor = 0;
     this.wakeTimer = 0;
@@ -85,9 +86,9 @@ export class EffectsSystem {
     const sprayMat = new THREE.PointsMaterial({
       map: sprayTex,
       color: 0xf4fcff,
-      size: 1.5,
+      size: 1.45,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.88,
       depthWrite: false,
       sizeAttenuation: true,
       alphaTest: 0.02,
@@ -132,6 +133,8 @@ export class EffectsSystem {
 
   resetWake() {
     this.ribbonNodes.length = 0;
+    this.ribbonMat.opacity = 0;
+    this.ribbonMesh.visible = false;
     const pos = this.ribbonGeo.attributes.position.array;
     for (let i = 0; i < pos.length; i += 3) pos[i + 1] = -30;
     this.ribbonGeo.attributes.position.needsUpdate = true;
@@ -147,18 +150,18 @@ export class EffectsSystem {
     for (let k = 0; k < count; k++) {
       const i = this.sprayCursor % lim;
       this.sprayCursor = (this.sprayCursor + 1) % lim;
-      this.sprayPos[i * 3] = x + (Math.random() - 0.5) * 1.0;
+      this.sprayPos[i * 3] = x + (Math.random() - 0.5) * 0.9;
       this.sprayPos[i * 3 + 1] = y + Math.random() * 0.35;
-      this.sprayPos[i * 3 + 2] = z + (Math.random() - 0.5) * 1.0;
-      this.sprayVel[i * 3] = vx + (Math.random() - 0.5) * 4.5;
-      this.sprayVel[i * 3 + 1] = vy + Math.random() * 3.5;
-      this.sprayVel[i * 3 + 2] = vz + (Math.random() - 0.5) * 4.5;
-      this.sprayLife[i] = 0.5 + Math.random() * 0.48;
+      this.sprayPos[i * 3 + 2] = z + (Math.random() - 0.5) * 0.9;
+      this.sprayVel[i * 3] = vx + (Math.random() - 0.5) * 4.2;
+      this.sprayVel[i * 3 + 1] = vy + Math.random() * 3.2;
+      this.sprayVel[i * 3 + 2] = vz + (Math.random() - 0.5) * 4.2;
+      this.sprayLife[i] = 0.46 + Math.random() * 0.45;
     }
   }
 
   burstSplash(x, y, z, strength = 1.0) {
-    const cnt = Math.min(42, Math.floor(14 + strength * 18));
+    const cnt = Math.min(44, Math.floor(15 + strength * 18));
     for (let k = 0; k < cnt; k++) {
       const a = Math.random() * Math.PI * 2;
       const spd = (3.0 + Math.random() * 7.5) * Math.min(1.7, strength);
@@ -179,14 +182,14 @@ export class EffectsSystem {
     const w = this.wakePool[this.wakeCursor];
     this.wakeCursor = (this.wakeCursor + 1) % this.wakeCount;
     w.life = 1.0;
-    w.maxLife = 1.0 + speedRatio * 0.8;
-    w.baseScale = width * (0.85 + (boost ? 0.28 : 0));
-    w.growRate = 2.5 + speedRatio * 3.0;
+    w.maxLife = 1.0 + speedRatio * 0.85;
+    w.baseScale = width * (0.88 + (boost ? 0.30 : 0));
+    w.growRate = 2.6 + speedRatio * 3.1;
     w.mesh.position.set(x, Math.max(0.18, y + 0.16), z);
     w.mesh.rotation.y = yaw;
-    w.mesh.scale.set(w.baseScale, 1, w.baseScale * 1.15);
+    w.mesh.scale.set(w.baseScale, 1, w.baseScale * 1.18);
     w.mat.color.setHex(boost ? 0xbae6fd : 0xf4fcff);
-    w.mat.opacity = 0.42 * Math.min(1, speedRatio + 0.25);
+    w.mat.opacity = 0.45 * Math.min(1, speedRatio + 0.25);
   }
 
   _updateWakeRibbon(dt, physics, speedAbs, speedRatio) {
@@ -201,7 +204,7 @@ export class EffectsSystem {
     const sy = Math.max(0.18, physics.y + 0.22);
 
     this.ribbonTimer += dt;
-    if (!physics.airborne && speedAbs > 1.8 && this.ribbonTimer >= 0.032) {
+    if (!physics.airborne && speedAbs > 1.8 && this.ribbonTimer >= 0.030) {
       this.ribbonTimer = 0;
       this.ribbonNodes.unshift({
         x: sx,
@@ -209,7 +212,7 @@ export class EffectsSystem {
         z: sz,
         px,
         pz,
-        baseHalfW: physics.boat.wakeWidth * 0.92,
+        baseHalfW: physics.boat.wakeWidth * 0.94,
         age: 0,
       });
       if (this.ribbonNodes.length > this.ribbonLen + 1) {
@@ -223,25 +226,29 @@ export class EffectsSystem {
 
     const pos = this.ribbonGeo.attributes.position.array;
     const nCount = this.ribbonNodes.length;
-    if (nCount < 2 || (speedAbs < 0.8 && (nCount === 0 || this.ribbonNodes[0].age > 2.2))) {
-      this.ribbonMat.opacity = Math.max(0, this.ribbonMat.opacity - dt * 1.5);
+    if (nCount < 3 || (speedAbs < 0.8 && this.ribbonNodes[0].age > 2.0)) {
+      this.ribbonMat.opacity = Math.max(0, this.ribbonMat.opacity - dt * 2.2);
+      if (nCount < 3 || this.ribbonMat.opacity <= 0.01) {
+        this.ribbonMesh.visible = false;
+      }
       return;
     }
 
+    this.ribbonMesh.visible = true;
     this.ribbonMat.color.setHex(physics.boosting ? 0xd8f3ff : 0xffffff);
     this.ribbonMat.opacity = THREE.MathUtils.lerp(
       this.ribbonMat.opacity,
-      Math.min(0.86, 0.22 + speedRatio * 0.62 + (physics.boosting ? 0.18 : 0)),
-      Math.min(1, dt * 6)
+      Math.min(0.88, 0.26 + speedRatio * 0.62 + (physics.boosting ? 0.18 : 0)),
+      Math.min(1, dt * 7)
     );
 
     for (let i = 0; i <= this.ribbonLen; i++) {
       const idx = Math.min(i, nCount - 1);
       const node = this.ribbonNodes[idx];
       const frac = i / this.ribbonLen;
-      const halfW = node.baseHalfW + frac * (5.6 + speedRatio * 4.6) + node.age * 1.45;
+      const halfW = node.baseHalfW + frac * (5.8 + speedRatio * 4.8) + node.age * 1.5;
       const vi = i * 6;
-      const wy = Math.max(0.28, node.y + 0.24 - frac * 0.08);
+      const wy = Math.max(0.26, node.y + 0.22 - frac * 0.08);
       pos[vi + 0] = node.x + node.px * halfW;
       pos[vi + 1] = wy;
       pos[vi + 2] = node.z + node.pz * halfW;
@@ -254,39 +261,56 @@ export class EffectsSystem {
 
   update(dt, physics, weather, cameraPos, onThunder) {
     const speedAbs = Math.hypot(physics.vx, physics.vz);
-    const speedRatio = Math.min(1.25, speedAbs / 38);
+    const speedRatio = Math.min(1.3, speedAbs / 36);
 
     this._updateWakeRibbon(dt, physics, speedAbs, speedRatio);
 
-    if (!physics.airborne && speedAbs > 3.5 && physics.boat) {
+    if (!physics.airborne && speedAbs > 3.2 && physics.boat) {
       this.wakeTimer += dt;
-      const interval = physics.boosting ? 0.038 : 0.068;
+      const interval = physics.boosting ? 0.032 : 0.052;
       if (this.wakeTimer >= interval) {
         this.wakeTimer = 0;
         const fx = Math.sin(physics.yaw);
         const fz = Math.cos(physics.yaw);
         const px = Math.cos(physics.yaw);
         const pz = -Math.sin(physics.yaw);
-        const sternOffset = physics.boat.length * 0.44;
+        const sternOffset = physics.boat.length * 0.45;
         const sx = physics.x - fx * sternOffset;
         const sz = physics.z - fz * sternOffset;
 
-        if (Math.abs(physics.angVel) > 0.35 || physics.inRapids) {
-          this.spawnWakeNode(sx, physics.y, sz, physics.yaw, physics.boat.wakeWidth * 1.3, speedRatio, physics.boosting);
+        // Continuous foamy wake rings when carving, boosting, or planing fast
+        if (speedAbs > 10.0 || Math.abs(physics.steerState) > 0.22 || physics.inRapids) {
+          this.spawnWakeNode(sx, physics.y, sz, physics.yaw, physics.boat.wakeWidth * 1.32, speedRatio, physics.boosting);
         }
 
-        if (speedAbs > 8.0) {
-          const bowOff = physics.boat.length * 0.25;
+        // Twin Bow-Chine Whitewater Spray + Dramatic Outer-Chine Turn Carving Splash!
+        if (speedAbs > 7.5) {
+          const bowOff = physics.boat.length * 0.24;
           const bx = physics.x + fx * bowOff;
           const bz = physics.z + fz * bowOff;
-          const beam = physics.boat.beam * 0.65;
-          const sideSpd = 2.8 + speedRatio * 4.6;
-          this.emitSpray(bx + px * beam, physics.y + 0.24, bz + pz * beam, px * sideSpd, 2.0 + speedRatio * 2.1, pz * sideSpd, 2);
-          this.emitSpray(bx - px * beam, physics.y + 0.24, bz - pz * beam, -px * sideSpd, 2.0 + speedRatio * 2.1, -pz * sideSpd, 2);
+          const beam = physics.boat.beam * 0.62;
+          const sideSpd = 3.0 + speedRatio * 5.0;
+          const carveBias = physics.steerState;
+          const stbdCnt = carveBias > 0.22 ? 3 : 2;
+          const portCnt = carveBias < -0.22 ? 3 : 2;
+          this.emitSpray(bx + px * beam, physics.y + 0.24, bz + pz * beam, px * sideSpd, 2.2 + speedRatio * 2.2, pz * sideSpd, portCnt);
+          this.emitSpray(bx - px * beam, physics.y + 0.24, bz - pz * beam, -px * sideSpd, 2.2 + speedRatio * 2.2, -pz * sideSpd, stbdCnt);
         }
 
-        if (physics.boosting) {
-          this.emitSpray(sx, physics.y + 0.45, sz, -fx * 8.5, 5.0, -fz * 8.5, 3);
+        // Continuous Stern Water-Jet Rooster-Tail Plume!
+        if (speedAbs > 7.0) {
+          const jetSpd = (5.5 + speedRatio * 5.5) * (physics.boosting ? 1.45 : 1.0);
+          const jetUp = (3.4 + speedRatio * 2.6) * (physics.boosting ? 1.4 : 1.0);
+          const jetLat = -physics.steerState * 3.2;
+          this.emitSpray(
+            sx,
+            physics.y + 0.34,
+            sz,
+            -fx * jetSpd + px * jetLat,
+            jetUp,
+            -fz * jetSpd + pz * jetLat,
+            physics.boosting ? 4 : 2
+          );
         }
       }
     }

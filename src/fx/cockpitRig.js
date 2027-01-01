@@ -183,10 +183,10 @@ export class CockpitRig {
     const rig = this.rigs.get(physics.boat.id);
     const dc = physics.boat.driverCam || {};
 
-    // 1. Smoothly animate bespoke 3D Steering Wheel / Hydro-Yoke / Handlebars / Sampan Tiller + 3D Pilot Hands!
+    // 1. Snappily animate bespoke 3D Steering Wheel / Hydro-Yoke / Handlebars / Sampan Tiller + 3D Pilot Hands!
     if (rig && rig.steerNode) {
       const targetSteer = physics.steerState * (dc.steerRatio ?? 1.15);
-      this.steerAngle = THREE.MathUtils.lerp(this.steerAngle, targetSteer, Math.min(1, dt * 15));
+      this.steerAngle = THREE.MathUtils.lerp(this.steerAngle, targetSteer, Math.min(1, dt * 24));
       rig.steerNode.quaternion.copy(rig.baseSteerQuat);
       if (dc.steerAxis === 'y') {
         rig.steerNode.rotateY(this.steerAngle);
@@ -198,7 +198,7 @@ export class CockpitRig {
     // 2. Smoothly animate 3D Throttle Lever / Trigger
     if (rig && rig.throttleNode) {
       const targetThr = physics.throttleState * 0.46 + (physics.boosting ? 0.22 : 0);
-      this.throttleAngle = THREE.MathUtils.lerp(this.throttleAngle, targetThr, Math.min(1, dt * 10));
+      this.throttleAngle = THREE.MathUtils.lerp(this.throttleAngle, targetThr, Math.min(1, dt * 14));
       rig.throttleNode.quaternion.copy(rig.baseThrQuat);
       rig.throttleNode.rotateX(this.throttleAngle);
     }
@@ -277,12 +277,12 @@ export class CockpitRig {
     const humY = Math.sin(worldTime * (11 + speedRatio * 14)) * 0.0018 * speedRatio * shakeScale;
     const swayX = Math.cos(worldTime * 2.4) * 0.0035 * shakeScale;
 
-    // G-force lateral lean into cornering + ultra-smooth subtle apex look-ahead (zero dizzying snap!)
-    const targetLat = THREE.MathUtils.clamp(physics.steerState * (dc.leanAmount ?? 0.04), -0.07, 0.07);
-    this.headLateral = THREE.MathUtils.lerp(this.headLateral, targetLat, Math.min(1, dt * 4.2));
+    // Crisp G-force lateral lean & subtle apex look-ahead (tracks turns immediately, stops cleanly on release!)
+    const targetLat = THREE.MathUtils.clamp(physics.steerState * (dc.leanAmount ?? 0.04), -0.06, 0.06);
+    this.headLateral = THREE.MathUtils.lerp(this.headLateral, targetLat, Math.min(1, dt * 11.0));
 
-    const targetLookYaw = lookAheadOn ? physics.steerState * 0.062 + physics.angVel * 0.018 : 0;
-    this.headLookYaw = THREE.MathUtils.lerp(this.headLookYaw, targetLookYaw, Math.min(1, dt * 3.8));
+    const targetLookYaw = lookAheadOn ? physics.steerState * 0.048 : 0;
+    this.headLookYaw = THREE.MathUtils.lerp(this.headLookYaw, targetLookYaw, Math.min(1, dt * 12.0));
 
     if (!isDraggingFreeLook) {
       this.freeLookYaw = THREE.MathUtils.lerp(this.freeLookYaw, 0, Math.min(1, dt * 6.0));

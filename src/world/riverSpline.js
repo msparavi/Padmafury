@@ -71,7 +71,7 @@ export class RiverWorldData {
     this._driftX = 0;
     this._curX = 0;
     this._bendBias = (this._ctrlRand() > 0.5 ? 1 : -1) * (0.55 + this._ctrlRand() * 0.45);
-    this._bendHold = 2 + Math.floor(this._ctrlRand() * 3);
+    this._bendHold = 1 + Math.floor(this._ctrlRand() * 2);
 
     // Seed initial straight Marina launch channel (indices 0, 1, 2)
     this._pushControlPoint(START_Z + CONTROL_STEP_Z, 0, 52, 0.12, 0);
@@ -140,8 +140,18 @@ export class RiverWorldData {
         this._chunkThemes.push(r() < 0.5 ? 'marina_gorge' : 'marina_ghat');
       } else if (!this.infinite && idx === RACE_CHUNKS - 1) {
         this._chunkThemes.push('lighthouse_finish');
+      } else if (idx === 1 && r() < 0.68) {
+        // Showcase the iconic two-level steel-truss Padma Bridge early on most voyages!
+        this._chunkThemes.push('padma_bridge');
       } else {
-        const pool = ['stone_bridge', 'suspension_bridge', 'ferry_village', 'char_archipelago', 'lighthouse_delta'];
+        const pool = [
+          'padma_bridge',
+          'suspension_bridge',
+          'ferry_village',
+          'char_archipelago',
+          'stone_bridge',
+          'lighthouse_delta',
+        ];
         const prev = this._chunkThemes[idx - 1];
         const filtered = pool.filter((th) => th !== prev);
         this._chunkThemes.push(filtered[Math.floor(r() * filtered.length)]);
@@ -164,29 +174,31 @@ export class RiverWorldData {
       // Organic sweeping river meanders — unique every seed, always comfortable radius!
       this._bendHold -= 1;
       if (this._bendHold <= 0) {
-        this._bendHold = 2 + Math.floor(this._ctrlRand() * 3);
-        const flip = this._ctrlRand() < 0.72 ? -1 : 1;
+        this._bendHold = 1 + Math.floor(this._ctrlRand() * 2);
+        const flip = this._ctrlRand() < 0.55 ? -1 : 1;
         this._bendBias = Math.sign(this._bendBias || 1) * flip * (0.45 + this._ctrlRand() * 0.55);
       }
 
       // Gently dampen curvature right across bridge crossings so bridges sit straight on the channel
       const isBridgeStep =
-        (theme === 'stone_bridge' || theme === 'suspension_bridge') && (localStep === 3 || localStep === 4);
+        (theme === 'padma_bridge' || theme === 'stone_bridge' || theme === 'suspension_bridge') &&
+        (localStep === 3 || localStep === 4);
       const stepScale = isBridgeStep ? 0.35 : 1.0;
 
-      const targetDrift = this._bendBias * (62 + this._ctrlRand() * 44) * stepScale;
+      const targetDrift = this._bendBias * (95 + this._ctrlRand() * 55) * stepScale;
       this._driftX = this._driftX * 0.42 + targetDrift * 0.58;
-      this._driftX = THREE.MathUtils.clamp(this._driftX, -108, 108);
+      this._driftX = THREE.MathUtils.clamp(this._driftX, -150, 150);
       this._curX += this._driftX;
 
       // Dynamic channel width per biome & theme
-      let halfWidth = biome === 0 ? 37.5 : biome === 1 ? 43.0 : 48.0;
-      halfWidth += (this._ctrlRand() - 0.5) * 11.0;
+      let halfWidth = biome === 0 ? 39.5 : biome === 1 ? 44.5 : 49.0;
+      halfWidth += (this._ctrlRand() - 0.5) * 10.5;
+      if (theme === 'padma_bridge' && (localStep === 3 || localStep === 4)) halfWidth = Math.max(44, halfWidth);
       if (theme === 'ferry_village' && localStep >= 2 && localStep <= 4) halfWidth += 9.0;
       if (theme === 'char_archipelago') halfWidth += 8.0;
       if (theme === 'lighthouse_finish' && localStep >= 4) halfWidth += 14.0;
-      if (theme === 'stone_bridge' && localStep === 3) halfWidth = Math.max(35, Math.min(41, halfWidth));
-      halfWidth = THREE.MathUtils.clamp(halfWidth, 32.5, 60.0);
+      if (theme === 'stone_bridge' && localStep === 3) halfWidth = Math.max(36, Math.min(42, halfWidth));
+      halfWidth = THREE.MathUtils.clamp(halfWidth, 34.0, 62.0);
 
       // Rapids intensity scales gently in infinite mode for rising excitement
       const sectorBoost = this.infinite ? Math.min(0.22, ownerChunk * 0.035) : 0;
@@ -293,6 +305,7 @@ export class RiverWorldData {
       stiltHouses: [],
       lighthouse: null,
       boostRings: [],
+      turboPads: [],
       pickups: [],
       colliders: [],
       ferryCrossings: [],
@@ -300,8 +313,39 @@ export class RiverWorldData {
 
     const zFromU = (u) => zStart - u * CHUNK_LENGTH;
 
-    // 1. Bridges (Stone Arch or Red Suspension Bridge)
-    if (theme === 'stone_bridge') {
+    // 1. Bridges (Iconic Padma Multipurpose Steel Truss Bridge, Stone Arch, or Red Suspension Bridge)
+    if (theme === 'padma_bridge') {
+      const bz = zFromU(0.50);
+      const f = this.getSampleAtZ(bz);
+      const span = f.halfWidth * 2.86;
+      const yaw = Math.atan2(f.tx, f.tz);
+      chunk.bridges.push({
+        kind: 'padma_truss',
+        x: f.x,
+        z: f.z,
+        rx: f.rx,
+        rz: f.rz,
+        tx: f.tx,
+        tz: f.tz,
+        yaw,
+        span,
+        halfWidth: f.halfWidth,
+      });
+      // Exact twin concrete Y-piers with red/white marine fenders at ±0.28 * span!
+      const pierLat = span * 0.28;
+      for (const side of [-1, 1]) {
+        chunk.colliders.push({
+          shape: 'obb',
+          kind: 'bridge_pier',
+          x: f.x + f.rx * side * pierLat,
+          z: f.z + f.rz * side * pierLat,
+          yaw,
+          halfW: Math.max(3.6, span * 0.036),
+          halfL: Math.max(6.2, span * 0.060),
+          height: 32.0,
+        });
+      }
+    } else if (theme === 'stone_bridge') {
       const bz = zFromU(0.50);
       const f = this.getSampleAtZ(bz);
       const span = f.halfWidth * 3.15;
@@ -640,7 +684,7 @@ export class RiverWorldData {
     for (let i = 0; i < charCount; i++) {
       const u = 0.14 + (i / charCount) * 0.78 + (rand() - 0.5) * 0.08;
       const side = (i + chunkIndex) % 2 === 0 ? -1 : 1;
-      tryAddObstacle(u, side * (0.34 + rand() * 0.18), 'sandbar');
+      tryAddObstacle(u, side * (0.58 + rand() * 0.22), 'sandbar');
     }
     for (let i = 0; i < 2; i++) {
       const u = 0.22 + i * 0.48 + (rand() - 0.5) * 0.12;
@@ -712,6 +756,31 @@ export class RiverWorldData {
         chunk.boostRings.push({ x: px, z: pz, yaw: Math.atan2(f.tx, f.tz), radius: 5.4, cooldown: 0 });
       }
     }
+
+    // 8. Water-Surface Hydro-Turbo Chevron Speed Pads (3 per chunk, thrilling high-speed water strips!)
+    const padSlots = chunkIndex === 0 ? [0.29, 0.56, 0.84] : [0.18, 0.50, 0.82];
+    padSlots.forEach((baseU, pIdx) => {
+      const u = baseU + (rand() - 0.5) * 0.06;
+      const pz0 = zFromU(u);
+      const f = this.getSampleAtZ(pz0);
+      const sideSign = (pIdx + chunkIndex) % 2 === 0 ? -1 : 1;
+      const lat = sideSign * (0.12 + rand() * 0.18) * f.halfWidth;
+      const px = f.x + f.rx * lat;
+      const pz = f.z + f.rz * lat;
+      const clearRamp = chunk.ramps.every((r) => Math.hypot(px - r.x, pz - r.z) > 18);
+      const clearWhirl = chunk.whirlpools.every((w) => Math.hypot(px - w.x, pz - w.z) > w.radius + 9);
+      if (isClearOfColliders(px, pz, 6.2) && clearRamp && clearWhirl) {
+        chunk.turboPads.push({
+          x: px,
+          z: pz,
+          yaw: Math.atan2(f.tx, f.tz),
+          tx: f.tx,
+          tz: f.tz,
+          radius: 6.4,
+          cooldown: 0,
+        });
+      }
+    });
 
     this.chunks.set(chunkIndex, chunk);
     this.activeChunkOrder.push(chunkIndex);
@@ -849,38 +918,43 @@ export class RiverWorldData {
   }
 
   /**
-   * Sculpted terrain heightfield for riverbeds, sandy beaches, lush banks, and dramatic cliffs.
+   * Authentic Bangladeshi Padma River terrain heightfield:
+   * Deep channel -> golden sandy char beach -> stepped alluvial clay levee (`পাড়`) ->
+   * rolling emerald paddy terraces, village homestead mounds (`ভিটা`) & lush forested horizon ridges.
    * Continuous across infinite chunk boundaries!
    */
   getTerrainHeight(x, z) {
     const q = this.query(x, z);
     const { edgeRatio, biome } = q;
 
-    const n1 = Math.sin(x * 0.017 + z * 0.013) * Math.cos(z * 0.019 - x * 0.011);
-    const n2 = Math.sin(x * 0.043 - z * 0.037) * 0.5 + Math.cos(z * 0.051 + x * 0.029) * 0.5;
-    const n3 = Math.sin(x * 0.095 + z * 0.088) * 0.25;
+    const n1 = Math.sin(x * 0.015 + z * 0.012) * Math.cos(z * 0.017 - x * 0.010);
+    const n2 = Math.sin(x * 0.041 - z * 0.035) * 0.5 + Math.cos(z * 0.048 + x * 0.027) * 0.5;
+    const n3 = Math.sin(x * 0.088 + z * 0.079) * 0.22;
 
     if (edgeRatio < 0.88) {
       const d = edgeRatio / 0.88;
-      return -5.8 + d * d * 4.5 + n2 * 0.32;
+      return -5.8 + d * d * 4.5 + n2 * 0.28;
     }
 
+    // Wide golden sandy char foreshore & gentle waterline beach
     if (edgeRatio < 1.18) {
       const u = (edgeRatio - 0.88) / 0.30;
       const smooth = u * u * (3 - 2 * u);
-      return -1.3 + smooth * 3.1 + n2 * 0.30;
+      return -1.3 + smooth * 2.65 + n2 * 0.24;
     }
 
+    // Stepped Bengal clay levee (`পাড়`) rising onto lush emerald floodplains & palm groves
     const out = edgeRatio - 1.18;
     const marinaFlatten = Math.exp(-Math.pow((z - (START_Z - 95)) / 145, 2));
-    const flatFactor = 1.0 - 0.72 * marinaFlatten;
+    const flatFactor = 1.0 - 0.55 * marinaFlatten;
 
-    const gorgeBoost = biome === 0 ? 1.40 : biome === 1 ? 1.00 : 0.82;
-    const bankSlope = Math.pow(Math.min(out, 4.5), 1.32) * 13.0 * gorgeBoost * flatFactor;
-    const hills = (n1 * 8.6 + n2 * 4.4 + n3 * 1.9) * Math.min(1, out * 0.7) * gorgeBoost;
-    const outerPeak = Math.max(0, out - 1.9) * 10.8 * (0.6 + 0.5 * (n1 + 1) * 0.5);
+    const biomeLift = biome === 0 ? 1.18 : biome === 1 ? 0.92 : 0.76;
+    const leveeStep = (1.0 - Math.exp(-out * 2.2)) * 2.85 * flatFactor;
+    const floodplainRise = Math.min(out, 4.2) * 2.45 * biomeLift * flatFactor;
+    const rollingGroves = (n1 * 2.6 + n2 * 1.45 + n3 * 0.65) * Math.min(1, out * 0.85) * biomeLift;
+    const horizonRidge = Math.max(0, out - 1.85) * 3.4 * biomeLift * (0.65 + 0.35 * (n1 * 0.5 + 0.5));
 
-    return 1.8 + bankSlope + hills + outerPeak;
+    return 1.35 + leveeStep + floodplainRise + rollingGroves + horizonRidge;
   }
 
   getTerrainNormal(x, z) {

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { BOAT_CATALOG } from './config.js';
 
-const ASSET_VERSION = 'v5';
+const ASSET_VERSION = 'v6';
 const ASSET_CACHE_NAME = `padma-fury-assets-${ASSET_VERSION}`;
 
 function withAssetVersion(url) {
@@ -244,6 +244,7 @@ export class AssetLibrary {
       ['world_channel_tower', './assets/models/world/channel_tower.glb'],
       ['world_padma_ghat', './assets/models/world/padma_ghat.glb'],
       ['world_jump_ramp', './assets/models/world/jump_ramp.glb'],
+      ['world_padma_bridge', './assets/models/world/padma_truss_bridge.glb'],
       ['world_suspension_bridge', './assets/models/world/suspension_bridge.glb'],
       ['world_stone_bridge', './assets/models/world/stone_bridge.glb'],
       ['world_lighthouse', './assets/models/world/lighthouse.glb'],
@@ -337,6 +338,7 @@ export class AssetLibrary {
             const heroShadow =
               key.startsWith('boat_') ||
               key === 'world_padma_launch' ||
+              key === 'world_padma_bridge' ||
               key === 'world_padma_ghat' ||
               key === 'world_boathouse' ||
               key === 'world_stone_bridge' ||
@@ -349,10 +351,13 @@ export class AssetLibrary {
                 const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
                 mats.forEach((m) => {
                   if (m && m.isMeshStandardMaterial) {
-                    m.envMapIntensity = key.startsWith('boat_') || key.startsWith('cockpit_') ? 1.2 : 0.8;
+                    m.envMapIntensity = key.startsWith('boat_') || key.startsWith('cockpit_') ? 1.25 : 0.85;
+                    if (m.normalMap && m.normalScale) {
+                      m.normalScale.set(0.35, 0.35);
+                    }
                     if (key.startsWith('boat_')) {
-                      m.roughness = Math.min(m.roughness ?? 0.45, 0.46);
-                      m.metalness = Math.max(m.metalness ?? 0.1, 0.12);
+                      m.roughness = Math.min(m.roughness ?? 0.38, 0.40);
+                      m.metalness = Math.min(Math.max(m.metalness ?? 0.14, 0.14), 0.38);
                     }
                   }
                 });

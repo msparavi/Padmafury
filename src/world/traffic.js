@@ -157,6 +157,35 @@ export function buildChunkTraffic(river, chunk, assets) {
     });
   });
 
+  const ribbonTex = assets.textures.get('wake_ribbon') || assets.textures.get('wake_foam');
+  const disposables = [];
+  const attachVesselWake = (tr, wakeW, wakeL) => {
+    if (!ribbonTex) return;
+    const wGeo = new THREE.PlaneGeometry(wakeW, wakeL);
+    wGeo.rotateX(-Math.PI / 2);
+    const wMat = new THREE.MeshBasicMaterial({
+      map: ribbonTex,
+      color: 0xeefbff,
+      transparent: true,
+      opacity: 0.48,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    disposables.push(wGeo, wMat);
+    const wakeMesh = new THREE.Mesh(wGeo, wMat);
+    wakeMesh.renderOrder = 1;
+    group.add(wakeMesh);
+    tr.wakeMesh = wakeMesh;
+    tr.wakeMat = wMat;
+    tr.wakeLen = wakeL;
+  };
+
+  for (const tr of traffic) {
+    if (tr.kind === 'launch') attachVesselWake(tr, 9.2, 24.0);
+    else if (tr.kind === 'bulkhead') attachVesselWake(tr, 7.6, 20.0);
+    else if (tr.kind === 'ferry' || tr.kind === 'tugboat') attachVesselWake(tr, 7.4, 16.0);
+  }
+
   const update = (time, dt, waveScale) => {
     const invDt = dt > 0.0005 ? 1 / dt : 0;
     for (const tr of traffic) {
@@ -197,6 +226,15 @@ export function buildChunkTraffic(river, chunk, assets) {
         );
       }
 
+      if (tr.wakeMesh) {
+        const fx = Math.sin(tr.yaw);
+        const fz = Math.cos(tr.yaw);
+        const aftDist = tr.halfLength + tr.wakeLen * 0.44;
+        tr.wakeMesh.position.set(tr.x - fx * aftDist, 0.23, tr.z - fz * aftDist);
+        tr.wakeMesh.rotation.y = tr.yaw;
+        tr.wakeMat.opacity = 0.42 + Math.sin(time * 4.5 + tr.phase) * 0.08;
+      }
+
       if (invDt > 0 && Math.hypot(tr.x - prevX, tr.z - prevZ) < 35) {
         tr.vx = (tr.x - prevX) * invDt;
         tr.vz = (tr.z - prevZ) * invDt;
@@ -207,7 +245,11 @@ export function buildChunkTraffic(river, chunk, assets) {
     }
   };
 
-  return { group, traffic, update };
+  const dispose = () => {
+    for (const d of disposables) d.dispose?.();
+  };
+
+  return { group, traffic, update, dispose };
 }
 
 /**

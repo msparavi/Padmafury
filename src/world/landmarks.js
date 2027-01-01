@@ -217,6 +217,32 @@ export function buildChunkLandmarks(river, chunk, assets) {
   const gateVisuals = [];
   const pickups = [];
   const boostRings = [];
+  const turboPads = [];
+  if (chunk.turboPads && chunk.turboPads.length) {
+    const cv = document.createElement('canvas');
+    cv.width = 128; cv.height = 256;
+    const cx = cv.getContext('2d');
+    cx.clearRect(0, 0, 128, 256);
+    cx.strokeStyle = '#ffd24a'; cx.lineWidth = 16; cx.lineCap = 'round'; cx.lineJoin = 'round';
+    for (let i = 0; i < 3; i++) {
+      const y = 200 - i * 64;
+      cx.beginPath(); cx.moveTo(20, y); cx.lineTo(64, y - 40); cx.lineTo(108, y); cx.stroke();
+    }
+    const padTex = new THREE.CanvasTexture(cv);
+    const padGeo = new THREE.PlaneGeometry(7.5, 15);
+    disposables.texs.push(padTex);
+    disposables.geos.push(padGeo);
+    for (const pd of chunk.turboPads) {
+      const mat = new THREE.MeshBasicMaterial({ map: padTex, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending, color: 0x22d3ee });
+      disposables.mats.push(mat);
+      const mesh = new THREE.Mesh(padGeo, mat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.rotation.z = pd.yaw || 0;
+      mesh.position.set(pd.x, 0.3, pd.z);
+      group.add(mesh);
+      turboPads.push({ ...pd, mesh, mat, cooldown: 0 });
+    }
+  }
   let lighthouseBeam = null;
 
   // --- 1. Start Marina Boathouse & Twin Wooden Piers (Chunk 0 only) ---
@@ -279,9 +305,46 @@ export function buildChunkLandmarks(river, chunk, assets) {
     group.add(lamp);
   });
 
-  // --- 3. Bridges (Stone Arch Bridge or Red Suspension Bridge) ---
+  // --- 3. Bridges (Padma Multipurpose Steel Truss Bridge, Stone Arch, or Red Suspension Bridge) ---
   for (const br of chunk.bridges) {
-    if (br.kind === 'stone') {
+    if (br.kind === 'padma_truss') {
+      const padmaBridge = assets.cloneNormalized('world_padma_bridge', { width: br.span, bottomAtZero: true });
+      if (padmaBridge) {
+        const bScale = br.span / 120.0;
+        padmaBridge.position.set(br.x, -6.5 * bScale, br.z);
+        padmaBridge.rotation.y = br.yaw;
+        group.add(padmaBridge);
+
+        // Twin Y-pier marine navigation beacons + center span green channel clearance lights!
+        [-0.28, 0.28].forEach((frac) => {
+          const px = br.x + br.rx * frac * br.span;
+          const pz = br.z + br.rz * frac * br.span;
+          const pGeo = new THREE.SphereGeometry(0.62, 8, 8);
+          const pMat = new THREE.MeshBasicMaterial({ color: 0xff5722 });
+          disposables.geos.push(pGeo);
+          disposables.mats.push(pMat);
+          const pm = new THREE.Mesh(pGeo, pMat);
+          pm.position.set(px, 3.2 * bScale, pz);
+          group.add(pm);
+          if (glowTex) {
+            const spMat = new THREE.SpriteMaterial({
+              map: glowTex,
+              color: 0xff7043,
+              transparent: true,
+              opacity: 0.72,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            });
+            disposables.mats.push(spMat);
+            const sp = new THREE.Sprite(spMat);
+            sp.position.set(px, 3.2 * bScale, pz);
+            sp.scale.setScalar(5.0);
+            group.add(sp);
+            lanternSprites.push(sp);
+          }
+        });
+      }
+    } else if (br.kind === 'stone') {
       const stoneBridge = assets.cloneNormalized('world_stone_bridge', { width: br.span, bottomAtZero: false });
       if (stoneBridge) {
         stoneBridge.position.set(br.x, 3.2, br.z);
@@ -338,21 +401,22 @@ export function buildChunkLandmarks(river, chunk, assets) {
     }
   }
 
-  // --- 4. Stilt River Village Houses (in Ferry/Bridge biomes) ---
-  if (chunk.theme === 'ferry_village' || chunk.biome === 1) {
-    const count = chunk.theme === 'ferry_village' ? 6 : 3;
+  // --- 4. Riverside Bengal Stilt Homesteads (`নদীর পাড়ের বাড়িঘর` across all biomes!) ---
+  {
+    const count = chunk.theme === 'ferry_village' ? 7 : chunk.biome === 1 ? 4 : 3;
     for (let i = 0; i < count; i++) {
-      const vz = chunk.zStart - (0.18 + (i / count) * 0.68) * (chunk.zStart - chunk.zEnd);
-      if (chunk.bridges.some((br) => Math.abs(br.z - vz) < 60)) continue;
-      if (chunk.ghats.some((gh) => Math.abs(gh.z - vz) < 35)) continue;
+      const vz = chunk.zStart - (0.15 + (i / count) * 0.72) * (chunk.zStart - chunk.zEnd);
+      if (chunk.index === 0 && START_Z - vz < 190) continue;
+      if (chunk.bridges.some((br) => Math.abs(br.z - vz) < 62)) continue;
+      if (chunk.ghats.some((gh) => Math.abs(gh.z - vz) < 34)) continue;
       const vf = river.getSampleAtZ(vz);
       const side = (i + chunk.index) % 2 === 0 ? 1 : -1;
-      const house = assets.cloneNormalized('world_stilt_house', { height: 11.4 + rand() * 2.4 });
+      const house = assets.cloneNormalized('world_stilt_house', { height: 11.2 + rand() * 2.4 });
       if (!house) continue;
-      const dist = vf.halfWidth + 4.5 + rand() * 4.5;
+      const dist = vf.halfWidth + 5.2 + rand() * 6.5;
       const hx = vf.x + vf.rx * side * dist;
       const hz = vf.z + vf.rz * side * dist;
-      house.position.set(hx, Math.max(-0.5, river.getTerrainHeight(hx, hz) - 2.6), hz);
+      house.position.set(hx, Math.max(-0.4, river.getTerrainHeight(hx, hz) - 2.2), hz);
       house.rotation.y = Math.atan2(-vf.rx * side, -vf.rz * side) + (rand() - 0.5) * 0.22;
       group.add(house);
 
@@ -366,7 +430,7 @@ export function buildChunkLandmarks(river, chunk, assets) {
       disposables.geos.push(winGeo);
       disposables.mats.push(winMat);
       const porchLight = new THREE.Mesh(winGeo, winMat);
-      porchLight.position.set(hx - vf.rx * side * 3.2, house.position.y + 6.3, hz - vf.rz * side * 3.2);
+      porchLight.position.set(hx - vf.rx * side * 3.2, house.position.y + 6.2, hz - vf.rz * side * 3.2);
       group.add(porchLight);
       lanternMats.push(winMat);
     }
@@ -450,17 +514,6 @@ export function buildChunkLandmarks(river, chunk, assets) {
         charMesh.rotation.y = ob.yaw;
         group.add(charMesh);
       }
-      for (let c = 0; c < 3; c++) {
-        const a = (c / 3) * Math.PI * 2 + ob.rotY;
-        kashfulTr.push({
-          x: ob.x + Math.cos(a) * 1.8,
-          y: 0.72,
-          z: ob.z + Math.sin(a) * 1.8,
-          rotY: a,
-          scale: 0.85 + rand() * 0.35,
-          tint: 0.96,
-        });
-      }
     } else if (ob.kind === 'dredger') {
       const dredger = assets.cloneNormalized('world_dredger', { length: 16.4, bottomAtZero: false });
       if (dredger) {
@@ -524,7 +577,7 @@ export function buildChunkLandmarks(river, chunk, assets) {
     if (inst) group.add(inst);
   }
 
-  // --- 7. Chunk Bank Flora (Instanced per chunk -> zero draw-call bloat even after 100km!) ---
+  // --- 7. Lush Bengal Riverbank Groves (Instanced per chunk -> zero draw-call bloat!) ---
   const heroPalmTr = [];
   const heroWillowTr = [];
   const palmTr = [];
@@ -538,100 +591,100 @@ export function buildChunkLandmarks(river, chunk, assets) {
   const lilyTr = [];
 
   const chunkSpan = chunk.zStart - chunk.zEnd;
-  for (let i = 0; i < 102; i++) {
-    const u = 0.02 + rand() * 0.96;
+  for (let i = 0; i < 142; i++) {
+    const u = 0.015 + rand() * 0.97;
     const wz = chunk.zStart - u * chunkSpan;
     const f = river.getSampleAtZ(wz);
     const side = rand() > 0.5 ? 1 : -1;
-    const dist = f.halfWidth + 8.0 + Math.pow(rand(), 1.2) * 68;
+    const dist = f.halfWidth + 5.5 + Math.pow(rand(), 1.15) * 78;
     const x = f.x + f.rx * side * dist;
     const z = f.z + f.rz * side * dist;
 
-    if (chunk.index === 0 && u < 0.20 && dist < f.halfWidth + 24) continue;
-    if (chunk.bridges.some((br) => Math.abs(br.z - wz) < 38 && dist < f.halfWidth + 32)) continue;
-    if (chunk.ghats.some((gh) => Math.hypot(x - gh.x, z - gh.z) < 22)) continue;
+    if (chunk.index === 0 && u < 0.19 && dist < f.halfWidth + 22) continue;
+    if (chunk.bridges.some((br) => Math.abs(br.z - wz) < 34 && dist < f.halfWidth + 28)) continue;
+    if (chunk.ghats.some((gh) => Math.hypot(x - gh.x, z - gh.z) < 20)) continue;
 
     const h = river.getTerrainHeight(x, z);
     const slope = river.getTerrainSlope(x, z);
-    if (h < 1.1 || h > 34 || slope > 0.56) continue;
+    if (h < 0.95 || h > 32 || slope > 0.62) continue;
 
-    const scale = 0.78 + rand() * 0.62;
+    const scale = 0.82 + rand() * 0.65;
     const tr = {
       x,
-      y: h - 1.85 - slope * 2.4,
+      y: h - 1.45 - slope * 1.6,
       z,
       rotY: rand() * Math.PI * 2,
       scale,
-      tiltX: (rand() - 0.5) * 0.04,
-      tiltZ: (rand() - 0.5) * 0.04,
-      tint: 0.86 + rand() * 0.24,
+      tiltX: (rand() - 0.5) * 0.05,
+      tiltZ: (rand() - 0.5) * 0.05,
+      tint: 0.88 + rand() * 0.22,
     };
 
-    const nearShore = dist < f.halfWidth + 22;
-    if (nearShore && heroPalmTr.length < 10 && rand() < 0.16) {
+    const nearShore = dist < f.halfWidth + 24;
+    if (nearShore && heroPalmTr.length < 14 && rand() < 0.20) {
       heroPalmTr.push(tr);
-    } else if (nearShore && slope < 0.42 && heroWillowTr.length < 7 && rand() < 0.14) {
+    } else if (nearShore && slope < 0.45 && heroWillowTr.length < 9 && rand() < 0.16) {
       heroWillowTr.push(tr);
     } else if (chunk.biome === 0) {
       const r = rand();
       if (r < 0.36) tropicalTr.push(tr);
-      else if (r < 0.64) bambooTr.push({ ...tr, scale: scale * 1.15 });
-      else if (r < 0.84) palm1Tr.push(tr);
+      else if (r < 0.66) bambooTr.push({ ...tr, scale: scale * 1.18 });
+      else if (r < 0.86) palm1Tr.push(tr);
       else willowTr.push(tr);
     } else if (chunk.biome === 1) {
       const r = rand();
-      if (r < 0.34) palmTr.push(tr);
-      else if (r < 0.62) bambooTr.push({ ...tr, scale: scale * 1.2 });
-      else if (r < 0.84) tropicalTr.push(tr);
+      if (r < 0.35) palmTr.push(tr);
+      else if (r < 0.64) bambooTr.push({ ...tr, scale: scale * 1.22 });
+      else if (r < 0.86) tropicalTr.push(tr);
       else willowTr.push(tr);
     } else {
       const r = rand();
-      if (r < 0.42) palmTr.push(tr);
+      if (r < 0.44) palmTr.push(tr);
       else if (r < 0.74) palm1Tr.push(tr);
       else if (r < 0.90) bambooTr.push(tr);
       else willowTr.push(tr);
     }
   }
 
-  for (let i = 0; i < 54; i++) {
-    const u = 0.04 + rand() * 0.92;
+  for (let i = 0; i < 76; i++) {
+    const u = 0.02 + rand() * 0.96;
     const wz = chunk.zStart - u * chunkSpan;
     const f = river.getSampleAtZ(wz);
     const side = rand() > 0.5 ? 1 : -1;
-    const dist = f.halfWidth + 3.0 + rand() * 11.5;
+    const dist = f.halfWidth + 2.2 + rand() * 12.5;
     const x = f.x + f.rx * side * dist;
     const z = f.z + f.rz * side * dist;
-    if (chunk.ghats.some((gh) => Math.hypot(x - gh.x, z - gh.z) < 16)) continue;
+    if (chunk.ghats.some((gh) => Math.hypot(x - gh.x, z - gh.z) < 15)) continue;
     const h = river.getTerrainHeight(x, z);
     const slope = river.getTerrainSlope(x, z);
-    if (h < 0.35 || h > 5.5 || slope > 0.55) continue;
+    if (h < 0.25 || h > 6.0 || slope > 0.58) continue;
     kashfulTr.push({
       x,
-      y: h - 0.32,
+      y: h - 0.28,
       z,
       rotY: rand() * Math.PI * 2,
-      scale: 0.85 + rand() * 0.55,
-      tint: 0.92 + rand() * 0.12,
+      scale: 0.88 + rand() * 0.58,
+      tint: 0.93 + rand() * 0.12,
     });
   }
 
-  for (let i = 0; i < 36; i++) {
-    const u = 0.05 + rand() * 0.90;
+  for (let i = 0; i < 48; i++) {
+    const u = 0.03 + rand() * 0.94;
     const wz = chunk.zStart - u * chunkSpan;
     const f = river.getSampleAtZ(wz);
     const side = rand() > 0.5 ? 1 : -1;
-    const dist = f.halfWidth + 5.5 + rand() * 15;
+    const dist = f.halfWidth + 4.5 + rand() * 18;
     const x = f.x + f.rx * side * dist;
     const z = f.z + f.rz * side * dist;
     const h = river.getTerrainHeight(x, z);
     const slope = river.getTerrainSlope(x, z);
-    if (h < 1.3 || slope > 0.48) continue;
-    const s = 0.75 + rand() * 0.5;
-    const item = { x, y: h - 0.75, z, rotY: rand() * Math.PI * 2, scale: s, tint: 0.85 + rand() * 0.22 };
+    if (h < 1.0 || slope > 0.52) continue;
+    const s = 0.80 + rand() * 0.55;
+    const item = { x, y: h - 0.65, z, rotY: rand() * Math.PI * 2, scale: s, tint: 0.86 + rand() * 0.22 };
     const r = rand();
-    if (r < 0.42) fern1Tr.push(item);
-    else if (r < 0.78) fern2Tr.push(item);
-    else bushTr.push({ ...item, y: h - 1.05, sy: s * 0.72 });
+    if (r < 0.40) fern1Tr.push(item);
+    else if (r < 0.74) fern2Tr.push(item);
+    else bushTr.push({ ...item, y: h - 0.9, sy: s * 0.76 });
   }
 
   [
@@ -889,6 +942,11 @@ export function buildChunkLandmarks(river, chunk, assets) {
       p.group.position.y = 1.45 + Math.sin(time * 3.0 + p.phase) * 0.34;
     }
 
+    for (const tp of turboPads) {
+      if (tp.cooldown > 0) tp.cooldown -= dt;
+      tp.mat.opacity = 0.55 + Math.sin(time * 6 + tp.x) * 0.3;
+    }
+
     for (const br of boostRings) {
       if (br.cooldown > 0) br.cooldown -= dt;
       if (Math.abs(br.z - playerZ) > 320) continue;
@@ -909,6 +967,7 @@ export function buildChunkLandmarks(river, chunk, assets) {
     detailFloraGroup,
     pickups,
     boostRings,
+    turboPads,
     update,
     dispose,
   };

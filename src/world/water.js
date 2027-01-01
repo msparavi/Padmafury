@@ -39,38 +39,37 @@ export function createSharedTerrainMaterial(assets) {
     vertexColors: true,
     map: grassTex || null,
     normalMap: grassNor || null,
-    normalScale: new THREE.Vector2(1.05, 1.05),
-    roughness: 0.90,
+    normalScale: new THREE.Vector2(0.75, 0.75),
+    roughness: 0.88,
     metalness: 0.02,
-    envMapIntensity: 0.62,
+    envMapIntensity: 0.68,
   });
 }
 
-// Non-uniform lateral offsets clustered near shorelines for crisp sandbanks & steep canyon cliffs!
+// Non-uniform lateral offsets clustered near shorelines for crisp sandbars, clay banks & lush floodplains!
 const LATERAL_STOPS = [
   -255, -205, -162, -126, -98, -76, -60, -48, -39, -31, -23, -15, -7,
   0,
   7, 15, 23, 31, 39, 48, 60, 76, 98, 126, 162, 205, 255,
 ];
 
-const cBed = new THREE.Color(0x1a322d);
-const cWetSilt = new THREE.Color(0x6f5f45);
-const cCharSand = new THREE.Color(0xd7c39a);
-const cGrassLush = new THREE.Color(0x356e31);
-const cGrassDelta = new THREE.Color(0x2c662e);
-const cCanopyMoss = new THREE.Color(0x265229);
-const cCliff = new THREE.Color(0x68655c);
-const cCliffDark = new THREE.Color(0x474a47);
-const cPeak = new THREE.Color(0x7d8078);
+const cBed = new THREE.Color(0x18342e);
+const cWetSilt = new THREE.Color(0x7c684a);
+const cCharSand = new THREE.Color(0xe4cfa1);
+const cTerracottaBank = new THREE.Color(0x9a7551);
+const cPaddyBright = new THREE.Color(0x4c913b);
+const cGrassLush = new THREE.Color(0x367731);
+const cGrassDelta = new THREE.Color(0x2e6d30);
+const cCanopyMoss = new THREE.Color(0x235627);
 const cTmp = new THREE.Color();
-const cRock = new THREE.Color();
+const cClay = new THREE.Color();
 
 /**
  * Builds a seamless river-following PBR terrain chunk covering [chunk.zEnd, chunk.zStart].
  * Uses analytic heightfield normals and world-space UVs so adjacent chunks stitch with ZERO seam!
  */
 export function createChunkTerrainMesh(river, chunk, sharedMaterial) {
-  const segZ = 72;
+  const segZ = 76;
   const cols = LATERAL_STOPS.length;
   const rows = segZ + 1;
   const vertCount = rows * cols;
@@ -100,32 +99,36 @@ export function createChunkTerrainMesh(river, chunk, sharedMaterial) {
       normals[idx * 3 + 1] = ny;
       normals[idx * 3 + 2] = nz;
 
-      uvs[idx * 2] = wx * 0.068;
-      uvs[idx * 2 + 1] = wz * 0.068;
+      uvs[idx * 2] = wx * 0.082;
+      uvs[idx * 2 + 1] = wz * 0.082;
 
-      const steep = THREE.MathUtils.clamp((0.88 - ny) / 0.34, 0, 1);
-      const n1 = Math.sin(wx * 0.065 + wz * 0.042) * Math.cos(wz * 0.058 - wx * 0.031) * 0.5 + 0.5;
-      const strata = Math.sin(wy * 0.55 + wx * 0.04) * 0.5 + 0.5;
+      const steep = THREE.MathUtils.clamp((0.92 - ny) / 0.28, 0, 1);
+      const n1 = Math.sin(wx * 0.055 + wz * 0.038) * Math.cos(wz * 0.049 - wx * 0.027) * 0.5 + 0.5;
+      const n2 = Math.sin(wx * 0.13 - wz * 0.11) * 0.5 + 0.5;
 
-      if (wy < -0.5) {
-        cTmp.copy(cBed).lerp(cWetSilt, THREE.MathUtils.clamp((wy + 4.2) / 3.7, 0, 1) * 0.58);
-      } else if (wy < 0.85) {
-        cTmp.copy(cWetSilt).lerp(cCharSand, THREE.MathUtils.clamp((wy + 0.5) / 1.35, 0, 1));
-      } else if (wy < 2.4) {
+      if (wy < -0.45) {
+        cTmp.copy(cBed).lerp(cWetSilt, THREE.MathUtils.clamp((wy + 4.2) / 3.75, 0, 1) * 0.65);
+      } else if (wy < 0.95) {
+        // Waterline wet alluvial silt -> warm golden Padma char sandbar
+        cTmp.copy(cWetSilt).lerp(cCharSand, THREE.MathUtils.clamp((wy + 0.45) / 1.4, 0, 1));
+      } else if (wy < 2.65) {
+        // Golden sandy char -> Bengal alluvial clay levee -> lush riverside grass
         const grassBase = f.biome === 2 ? cGrassDelta : cGrassLush;
-        cTmp.copy(cCharSand).lerp(grassBase, THREE.MathUtils.clamp((wy - 0.85) / 1.55, 0, 1));
-      } else if (wy < 18) {
+        const u = THREE.MathUtils.clamp((wy - 0.95) / 1.7, 0, 1);
+        cTmp.copy(cCharSand).lerp(grassBase, u);
+        cClay.copy(cTerracottaBank).lerp(cCharSand, n2 * 0.35);
+        cTmp.lerp(cClay, steep * (1.0 - u * 0.35) * 0.68);
+      } else if (wy < 12.5) {
+        // Sunlit emerald paddy terraces, village meadows & tropical groves (ZERO grey triangles!)
         const grassBase = f.biome === 2 ? cGrassDelta : cGrassLush;
-        cTmp.copy(grassBase).lerp(cCanopyMoss, n1 * 0.55);
-        cRock.copy(cCliffDark).lerp(cCliff, strata);
-        cTmp.lerp(cRock, steep * 0.82);
-        cTmp.offsetHSL(0, (n1 - 0.5) * 0.05, (n1 - 0.5) * 0.07);
-      } else if (wy < 42) {
-        cRock.copy(cCliffDark).lerp(cCliff, strata);
-        cTmp.copy(cRock).lerp(cCanopyMoss, (1 - steep) * 0.66 + n1 * 0.18);
+        cTmp.copy(grassBase).lerp(cPaddyBright, n1 * 0.52);
+        cTmp.lerp(cCanopyMoss, n2 * 0.32);
+        cTmp.lerp(cTerracottaBank, steep * 0.42);
+        cTmp.offsetHSL(0, (n1 - 0.5) * 0.05, (n1 - 0.5) * 0.06);
       } else {
-        cTmp.copy(cCliff).lerp(cPeak, THREE.MathUtils.clamp((wy - 42) / 22, 0, 1));
-        cTmp.lerp(cCanopyMoss, (1 - steep) * 0.25);
+        // Distant lush forested Bengal hills & canopy ridges
+        cTmp.copy(cGrassLush).lerp(cCanopyMoss, THREE.MathUtils.clamp((wy - 12.5) / 14.0, 0, 1) * 0.72 + n1 * 0.22);
+        cTmp.lerp(cPaddyBright, (1 - steep) * n2 * 0.24);
       }
 
       colors[idx * 3] = cTmp.r;
@@ -255,7 +258,7 @@ export function createSharedWaterMaterial(assets, initialWeather) {
 
         float flowSpeed = (0.28 + rapids * 0.44) * (1.0 + uRain * 0.22);
         vec2 wp = vWorldPos.xz;
-        vec2 uv1 = vUv * vec2(0.72, 0.54) + vec2(sin(uTime * 0.14) * 0.05, -uTime * flowSpeed);
+        vec2 uv1 = vUv * vec2(0.76, 0.58) + vec2(sin(uTime * 0.14) * 0.05, -uTime * flowSpeed);
         vec3 n1 = texture2D(uNormalMap, uv1).rgb * 2.0 - 1.0;
 
         vec2 grad = n1.xy;
@@ -263,51 +266,55 @@ export function createSharedWaterMaterial(assets, initialWeather) {
         vec3 n3 = n1;
 
         if (uQualityLayers >= 2) {
-          vec2 uv2 = rot2(0.64) * (wp * 0.043) + vec2(-0.08 * uTime, -uTime * flowSpeed * 1.37);
+          vec2 uv2 = rot2(0.64) * (wp * 0.046) + vec2(-0.08 * uTime, -uTime * flowSpeed * 1.37);
           n2 = texture2D(uNormalMap, uv2).rgb * 2.0 - 1.0;
-          grad = n1.xy * 0.62 + n2.xy * 0.44;
+          grad = n1.xy * 0.60 + n2.xy * 0.46;
         }
         if (uQualityLayers >= 3) {
-          vec2 uv3 = rot2(-0.89) * (wp * 0.081) + vec2(0.06 * uTime, -uTime * flowSpeed * 0.89);
+          vec2 uv3 = rot2(-0.89) * (wp * 0.088) + vec2(0.06 * uTime, -uTime * flowSpeed * 0.89);
           n3 = texture2D(uNormalMap, uv3).rgb * 2.0 - 1.0;
-          grad = n1.xy * 0.52 + n2.xy * 0.32 + n3.xy * 0.22;
+          grad = n1.xy * 0.48 + n2.xy * 0.34 + n3.xy * 0.24;
         }
 
-        float strength = 0.35 + rapids * 0.28 + uRain * 0.16;
+        float strength = 0.40 + rapids * 0.30 + uRain * 0.16;
         grad *= strength;
-        vec3 norm = normalize(vec3(grad.x, 1.34, grad.y));
+        vec3 norm = normalize(vec3(grad.x, 1.28, grad.y));
 
         vec3 viewDir = normalize(cameraPosition - vWorldPos);
         float NdotV = max(dot(norm, viewDir), 0.001);
-        float fresnel = 0.05 + 0.95 * pow(1.0 - NdotV, 4.0);
+        float fresnel = 0.06 + 0.94 * pow(1.0 - NdotV, 3.8);
 
         float depthT = clamp(1.0 - edgeRatio * 0.92, 0.0, 1.0);
-        vec3 bodyColor = mix(uShallowColor, uDeepColor, pow(depthT, 0.68));
+        vec3 siltTint = vec3(0.32, 0.48, 0.44);
+        vec3 shallowMix = mix(siltTint, uShallowColor, clamp(depthT * 1.5, 0.25, 1.0));
+        vec3 bodyColor = mix(shallowMix, uDeepColor, pow(depthT, 0.66));
 
         vec3 reflDir = reflect(-viewDir, norm);
         float skyH = clamp(reflDir.y, 0.0, 1.0);
-        vec3 envRefl = mix(uSkyColor, uSkyTop, pow(skyH, 0.65));
-        vec3 waterCol = mix(bodyColor, envRefl, fresnel * 0.80);
+        vec3 envRefl = mix(uSkyColor, uSkyTop, pow(skyH, 0.62));
+        vec3 waterCol = mix(bodyColor, envRefl, fresnel * 0.82);
 
         vec3 halfVec = normalize(uSunDir + viewDir);
         float NdotH = max(dot(norm, halfVec), 0.0);
-        float specTight = pow(NdotH, 240.0) * 2.55;
-        float specMid = pow(NdotH, 40.0) * 0.36;
-        waterCol += uSunColor * (specTight + specMid);
+        float specTight = pow(NdotH, 260.0) * 3.1;
+        float specGlitter = pow(NdotH, 75.0) * (0.48 + 0.35 * max(0.0, n2.x * n1.y * 4.0));
+        float specMid = pow(NdotH, 26.0) * 0.24;
+        waterCol += uSunColor * (specTight + specGlitter + specMid);
 
         if (uQualityLayers >= 2) {
           float caustic = smoothstep(0.34, 0.88, sin(wp.x * 0.52 + n1.x * 3.5) * cos(wp.y * 0.52 - uTime * 2.1 + n2.y * 2.5));
-          waterCol += uShallowColor * caustic * (1.0 - depthT) * 0.28;
+          waterCol += uShallowColor * caustic * (1.0 - depthT) * 0.30;
         }
 
-        float shoreFoam = smoothstep(0.80, 0.99, edgeRatio + n2.x * 0.06 + n3.y * 0.03);
+        float shoreWave = sin(edgeRatio * 26.0 - uTime * 3.4 + n2.x * 2.4) * 0.5 + 0.5;
+        float shoreFoam = smoothstep(0.76, 0.98, edgeRatio + n2.x * 0.06 + shoreWave * 0.045);
         float rapidSignal = (n1.z * 0.5 + 0.5) * (rapids * 1.45) + vWaveH * 0.32;
         if (uQualityLayers >= 3) {
           float streakNoise = texture2D(uNormalMap, vUv * vec2(1.4, 0.52) + vec2(n2.x * 0.04, -uTime * flowSpeed * 1.95)).r;
           rapidSignal = streakNoise * (rapids * 1.48) + vWaveH * 0.28;
         }
         float rapidFoam = smoothstep(0.54, 0.86, rapidSignal);
-        float crestFoam = smoothstep(0.36 * uWaveScale, 0.82 * uWaveScale, vWaveH) * (0.18 + rapids * 0.55);
+        float crestFoam = smoothstep(0.34 * uWaveScale, 0.80 * uWaveScale, vWaveH) * (0.20 + rapids * 0.55);
 
         float rainSparkle = 0.0;
         if (uRain > 0.05 && uQualityLayers >= 2) {
@@ -315,10 +322,10 @@ export function createSharedWaterMaterial(assets, initialWeather) {
           rainSparkle = smoothstep(0.87, 0.99, rp) * uRain * 0.40;
         }
 
-        float foam = clamp(shoreFoam * 0.62 + rapidFoam * 0.72 + crestFoam + rainSparkle, 0.0, 0.92);
+        float foam = clamp(shoreFoam * 0.68 + rapidFoam * 0.72 + crestFoam + rainSparkle, 0.0, 0.92);
         waterCol = mix(waterCol, uFoamColor, foam);
 
-        float alpha = mix(0.86, 0.97, clamp(depthT * 0.78 + foam * 0.55, 0.0, 1.0));
+        float alpha = mix(0.88, 0.98, clamp(depthT * 0.78 + foam * 0.55, 0.0, 1.0));
         float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vFogDepth * vFogDepth);
         waterCol = mix(waterCol, uFogColor, clamp(fogFactor, 0.0, 1.0));
 

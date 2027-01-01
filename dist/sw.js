@@ -1,4 +1,4 @@
-const CACHE_NAME = 'padma-fury-assets-v5';
+const CACHE_NAME = 'padma-fury-assets-v6';
 
 self.addEventListener('install', () => {
   self.skipWaiting();

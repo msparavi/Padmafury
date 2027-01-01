@@ -95,7 +95,8 @@ export class BoatPhysics {
 
     const totalDt = Math.min(0.05, Math.max(0.001, dt));
     // Sub-step when dt > 20ms so fast boats NEVER tunnel through buoys, piers, or vessels!
-    const subSteps = totalDt > 0.022 ? 2 : 1;
+    const spd = Math.hypot(this.vx, this.vz);
+    const subSteps = Math.max(totalDt > 0.022 ? 2 : 1, Math.min(5, Math.ceil((spd * totalDt) / 1.0)));
     const subDt = totalDt / subSteps;
     for (let s = 0; s < subSteps; s++) {
       this._stepSub(subDt, input, time, weather, trafficList, mode, callbacks, settingsVals);
@@ -130,99 +131,96 @@ export class BoatPhysics {
     const alignment = fwdX * q.tx + fwdZ * q.tz;
     this.wrongWay = mode !== 'cruise' && alignment < -0.55 && Math.abs(this.speed) > 3.5;
 
-    // --- Eye-Comfort Progressive Smooth Steering & Throttle Filtering ---
+    // --- Instant-Response, Zero-Overshoot Steering & Throttle ---
+    // Pressing Left/Right engages IMMEDIATELY (<30ms), even if clicked without holding Gas
+    // (via water-jet maneuvering thrust), and releasing stops rotation IMMEDIATELY with zero spin!
     const rawThrottle = THREE_CLAMP(input.throttle, -1, 1);
     const rawSteerIn = THREE_CLAMP(input.steer, -1, 1);
 
-    let shapedSteer = 0;
-    if (input.analogSteer) {
-      // Silky non-linear precision curve for analog wheel
-      shapedSteer = Math.sign(rawSteerIn) * (0.36 * Math.abs(rawSteerIn) + 0.64 * rawSteerIn * rawSteerIn);
-      this.steerHoldTime = 0;
-      this.lastSteerSign = Math.sign(rawSteerIn);
-    } else if (Math.abs(rawSteerIn) > 0.05) {
-      // Smooth S-ramp for Left/Right buttons & keyboard so micro-taps glide effortlessly
-      // without jarring horizon jerks or eye dizziness!
-      const sign = Math.sign(rawSteerIn);
-      if (sign !== this.lastSteerSign) {
-        this.steerHoldTime = 0;
-        this.lastSteerSign = sign;
-      }
-      this.steerHoldTime = Math.min(0.45, this.steerHoldTime + safeDt);
-      const u = THREE_CLAMP(this.steerHoldTime / 0.30, 0, 1);
-      const smoothRamp = 0.44 + 0.56 * (u * u * (3 - 2 * u));
-      shapedSteer = rawSteerIn * smoothRamp;
-    } else {
-      this.steerHoldTime = Math.max(0, this.steerHoldTime - safeDt * 3.5);
-      if (this.steerHoldTime <= 0.01) this.lastSteerSign = 0;
-    }
+    const shapedSteer = input.analogSteer
+      ? Math.sign(rawSteerIn) * (0.55 * Math.abs(rawSteerIn) + 0.45 * rawSteerIn * rawSteerIn)
+      : rawSteerIn;
 
-    const targetSteer = THREE_CLAMP(shapedSteer * steerSens, -1.15, 1.15);
-    this.throttleState += (rawThrottle - this.throttleState) * Math.min(1, safeDt * 7.8);
+    const targetSteer = THREE_CLAMP(shapedSteer * steerSens, -1.25, 1.25);
+    this.throttleState += (rawThrottle - this.throttleState) * Math.min(1, safeDt * 18.0);
 
-    const baseResp = b.steerResponse || 6.4;
-    // Silky progressive turn-in, calm self-centering on release
-    const steerRate = Math.abs(targetSteer) < Math.abs(this.steerState) ? baseResp * 1.38 : baseResp;
+    const isReleasingSteer = Math.abs(targetSteer) < 0.05 || Math.sign(targetSteer) !== Math.sign(this.steerState);
+    const baseResp = b.steerResponse || 20.0;
+    const steerRate = isReleasingSteer ? Math.max(34.0, baseResp * 1.85) : Math.max(22.0, baseResp);
     this.steerState += (targetSteer - this.steerState) * Math.min(1, safeDt * steerRate);
+    if (Math.abs(targetSteer) < 0.02 && Math.abs(this.steerState) < 0.02) this.steerState = 0;
 
-    const throttle = this.throttleState;
+    // Water-jet maneuvering thrust: if player clicks/taps Left or Right without holding Gas,
+    // automatically engage 55% maneuvering jet thrust up to cruising speed so the boat immediately moves that way!
+    const maneuverJet =
+      Math.abs(rawThrottle) < 0.05 && Math.abs(rawSteerIn) > 0.08
+        ? Math.abs(rawSteerIn) * 0.55
+        : 0;
+    const throttle = Math.abs(rawThrottle) >= 0.05 ? this.throttleState : Math.max(this.throttleState, maneuverJet);
     const steer = this.steerState;
 
     const wantsBoost = input.boost && this.boost > 2 && rawThrottle > -0.1;
     this.boosting = wantsBoost && (infiniteMode || this.fuel > 0);
     if (this.boosting) {
-      this.boost = Math.max(0, this.boost - safeDt * (infiniteMode ? 10 : 24));
+      this.boost = Math.max(0, this.boost - safeDt * (infiniteMode ? 10 : 23));
     } else {
-      this.boost = Math.min(100, this.boost + safeDt * 15.0);
+      this.boost = Math.min(100, this.boost + safeDt * 17.5);
     }
 
     const hasFuel = infiniteMode || this.fuel > 0;
     if (!infiniteMode) {
-      const burn = (0.20 + Math.abs(throttle) * 0.96 + (this.boosting ? 1.0 : 0)) * b.fuelBurn;
+      const burn = (0.16 + Math.abs(rawThrottle) * 0.88 + (this.boosting ? 0.92 : 0)) * b.fuelBurn;
       this.fuel = Math.max(0, this.fuel - burn * safeDt);
     }
 
     let vFwd = this.vx * fwdX + this.vz * fwdZ;
     let vPort = this.vx * portX + this.vz * portZ;
 
-    // Propulsion thrust with per-vessel rough-water wave resistance
+    // Propulsion thrust + Active Outboard / Water-Jet Thrust Vectoring!
     if (!this.airborne && hasFuel) {
-      const chopPenalty = 1.0 - (b.roughWaterDrag ?? 0.06) * q.rapids * (ws - 0.7);
+      const chopPenalty = 1.0 - (b.roughWaterDrag ?? 0.05) * q.rapids * Math.max(0, ws - 0.7);
       const boostMul = this.boosting ? b.boostPower : 1.0;
-      const effMax = b.maxSpeed * boostMul * Math.max(0.84, chopPenalty);
-      const thrust = throttle >= 0 ? b.accel * throttle * boostMul : b.accel * 0.80 * throttle;
-      vFwd += thrust * safeDt;
-      if (vFwd > effMax) vFwd += (effMax - vFwd) * Math.min(1, safeDt * 4.0);
+      const maxCap = maneuverJet > 0 ? Math.min(b.maxSpeed * 0.58, 24.0) : b.maxSpeed * boostMul * Math.max(0.86, chopPenalty);
+      const thrust = throttle >= 0 ? b.accel * throttle * boostMul : b.accel * 0.88 * throttle;
+      // Vector 28% of active thrust directly into the steered turn so the boat carves immediately on frame 1!
+      const vecAngle = throttle > 0.04 ? steer * 0.28 : 0;
+      if (maneuverJet <= 0 || vFwd < maxCap) {
+        vFwd += thrust * Math.cos(vecAngle) * safeDt;
+      }
+      vPort += thrust * Math.sin(vecAngle) * 0.92 * safeDt;
+      if (maneuverJet <= 0 && vFwd > maxCap) vFwd += (maxCap - vFwd) * Math.min(1, safeDt * 4.5);
       if (vFwd < -b.reverseSpeed) vFwd = -b.reverseSpeed;
     }
 
-    // Hydrodynamic drag & distinct chine lateral grip
-    const waterFactor = this.airborne ? 0.12 : 1.0;
-    const cornerScrub = (1.0 - (b.highSpeedTurnKeep ?? 0.88)) * Math.abs(steer) * 0.48;
-    const fwdDrag = (Math.abs(rawThrottle) > 0.05 ? 0.45 : 1.32) + cornerScrub;
+    // Hydrodynamic drag & crisp chine lateral grip (eliminates mushy sideways ice-slide!)
+    const waterFactor = this.airborne ? 0.14 : 1.0;
+    const cornerScrub = (1.0 - (b.highSpeedTurnKeep ?? 0.92)) * Math.abs(steer) * 0.35;
+    const activeGas = Math.abs(rawThrottle) > 0.05 || maneuverJet > 0.05;
+    const fwdDrag = (activeGas ? 0.42 : 1.25) + cornerScrub;
     vFwd *= Math.exp(-fwdDrag * waterFactor * safeDt);
 
-    const dynGrip = b.lateralGrip * (this.boosting ? 0.90 : 1.0) * (assistOn ? 1.10 : 0.94);
+    const dynGrip = (b.lateralGrip || 12.5) * (this.boosting ? 0.95 : 1.0) * (assistOn ? 1.15 : 1.0);
     vPort *= Math.exp(-dynGrip * waterFactor * safeDt);
 
-    // Calm, sweeping speed-sensitive turn curve (zero twitchy spin at high speed!)
-    const lowPivot = b.lowSpeedPivot ?? 0.30;
-    const speedNorm = Math.min(1.0, Math.abs(vFwd) / 14.0);
-    const highSpeedTaper = 1.0 - Math.max(0, (Math.abs(vFwd) - 28) / 56) * 0.24;
-    const speedFactor = (lowPivot + (1.0 - lowPivot) * speedNorm) * Math.max(0.68, highSpeedTaper);
+    // Direct, nimble turn authority (pivots immediately even from idle or low speed!)
+    const lowPivot = Math.max(0.62, b.lowSpeedPivot ?? 0.62);
+    const speedNorm = Math.min(1.0, (Math.abs(vFwd) + Math.abs(throttle) * 7.5) / 10.0);
+    const highSpeedTaper = 1.0 - Math.max(0, (Math.abs(vFwd) - 38) / 72) * 0.10;
+    const speedFactor = (lowPivot + (1.0 - lowPivot) * speedNorm) * Math.max(0.86, highSpeedTaper);
     const dirSign = vFwd < -2.0 ? -1 : 1;
 
-    let targetAngVel = steer * b.turnRate * speedFactor * dirSign * (this.airborne ? 0.26 : 1.0);
+    let targetAngVel = steer * b.turnRate * speedFactor * dirSign * (this.airborne ? 0.38 : 1.0);
 
-    // Gentle river channel flow stability assist when cruising straight
-    if (assistOn && Math.abs(rawSteerIn) < 0.04 && vFwd > 8 && alignment > 0.35 && !this.airborne) {
+    // Gentle channel flow alignment ONLY when cruising straight with hands off steering
+    if (assistOn && Math.abs(rawSteerIn) < 0.03 && Math.abs(this.steerState) < 0.03 && vFwd > 10 && alignment > 0.45 && !this.airborne) {
       const flowCross = fwdX * q.tz - fwdZ * q.tx;
-      targetAngVel += flowCross * 0.45;
+      targetAngVel += flowCross * 0.28;
     }
 
-    // Smooth angular velocity damping -> velvety turning with zero dizzying snap!
-    const yawDamp = assistOn ? 6.4 : 5.4;
-    this.angVel += (targetAngVel - this.angVel) * Math.min(1, safeDt * yawDamp);
+    // Instant yaw tracking on turn-in (23.0) and instant zero-overshoot stop on release (32.0)!
+    const yawRate = Math.abs(rawSteerIn) < 0.04 ? 32.0 : assistOn ? 23.0 : 20.0;
+    this.angVel += (targetAngVel - this.angVel) * Math.min(1, safeDt * yawRate);
+    if (Math.abs(rawSteerIn) < 0.02 && Math.abs(this.angVel) < 0.02) this.angVel = 0;
     this.yaw += this.angVel * safeDt;
 
     const nfX = Math.sin(this.yaw);
@@ -233,11 +231,12 @@ export class BoatPhysics {
     this.vx = nfX * vFwd + npX * vPort;
     this.vz = nfZ * vFwd + npZ * vPort;
 
-    // River current drift
+    // Gentle river current (suppressed while actively steering so boat goes strictly where player points!)
     if (!this.airborne) {
-      const cMul = weather.currentBoost * 0.52;
-      this.vx += q.currentX * cMul * safeDt * 0.85;
-      this.vz += q.currentZ * cMul * safeDt * 0.85;
+      const steerSuppress = Math.abs(rawSteerIn) > 0.05 ? 0.28 : 0.72;
+      const cMul = weather.currentBoost * 0.42 * steerSuppress;
+      this.vx += q.currentX * cMul * safeDt;
+      this.vz += q.currentZ * cMul * safeDt;
     }
 
     // Whirlpool vortex pull
@@ -255,10 +254,9 @@ export class BoatPhysics {
         const rz = dz * invD;
         const tx = -rz * w.spinDir;
         const tz = rx * w.spinDir;
-        const pullForce = (this.boosting ? 2.8 : 10.2) * norm * w.strength * whirlScale;
-        this.vx += (rx * pullForce * 0.38 + tx * pullForce * 1.02) * safeDt;
-        this.vz += (rz * pullForce * 0.38 + tz * pullForce * 1.02) * safeDt;
-        this.angVel += w.spinDir * norm * 0.72 * whirlScale * safeDt;
+        const pullForce = (this.boosting ? 2.5 : 8.8) * norm * w.strength * whirlScale;
+        this.vx += (rx * pullForce * 0.35 + tx * pullForce * 0.92) * safeDt;
+        this.vz += (rz * pullForce * 0.35 + tz * pullForce * 0.92) * safeDt;
       }
     }
 
@@ -410,16 +408,17 @@ export class BoatPhysics {
 
     // --- 1. ALL Static River Element Solid Collisions (Sandbars, Dredgers, Towers, Buoys, Ghats, Piers, Bridge Pillars, Anchored Boats) ---
     for (const col of this.river.colliders) {
-      if (Math.abs(this.z - col.z) > 48) continue; // fast broad-phase reject
-      if (this.y > (col.height ?? 4.0)) continue;
+      const colReach = Math.max(col.halfW || 0, col.halfL || 0, col.radius || 0) + b.collisionRadius + 4;
+      if (Math.abs(this.z - col.z) > colReach || Math.abs(this.x - col.x) > colReach) continue; // broad-phase reject
+      if (this.y > (col.height ?? 4.0) + 0.9) continue;
 
       if (col.shape === 'obb') {
         const res = this._resolveOBB(
           col.x,
           col.z,
           col.yaw,
-          col.halfW,
-          col.halfL,
+          col.halfW + 0.55,
+          col.halfL + 0.55,
           0,
           0,
           b.collisionRadius,

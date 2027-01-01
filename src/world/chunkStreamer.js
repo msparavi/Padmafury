@@ -39,6 +39,7 @@ export class WorldStreamer {
     this.traffic = [];
     this.pickups = [];
     this.boostRings = [];
+    this.turboPads = [];
 
     // Persistent 3 AI Rival Speedboats (shown only in Race mode)
     this.rivalSys = buildRaceRivals(scene, river, assets);
@@ -52,7 +53,7 @@ export class WorldStreamer {
     this.qualityTier = tier;
     for (const entry of this.liveChunks.values()) {
       if (entry.landmarks?.detailFloraGroup) {
-        entry.landmarks.detailFloraGroup.visible = tier !== 'low';
+        entry.landmarks.detailFloraGroup.visible = true;
       }
     }
   }
@@ -70,7 +71,7 @@ export class WorldStreamer {
     const trafficSys = buildChunkTraffic(this.river, chunkData, this.assets);
 
     if (landmarks.detailFloraGroup) {
-      landmarks.detailFloraGroup.visible = this.qualityTier !== 'low';
+      landmarks.detailFloraGroup.visible = true;
     }
 
     chunkGroup.add(terrainMesh, waterMesh, landmarks.group, trafficSys.group);
@@ -95,6 +96,7 @@ export class WorldStreamer {
     entry.terrainMesh.geometry.dispose();
     entry.waterMesh.geometry.dispose();
     entry.landmarks.dispose();
+    entry.trafficSys.dispose?.();
     this.liveChunks.delete(chunkIndex);
     this.river.retireChunk(chunkIndex);
     this._rebuildFlatLists();
@@ -104,12 +106,14 @@ export class WorldStreamer {
     this.traffic = [];
     this.pickups = [];
     this.boostRings = [];
+    this.turboPads = [];
     const ids = Array.from(this.liveChunks.keys()).sort((a, b) => a - b);
     for (const id of ids) {
       const e = this.liveChunks.get(id);
       this.traffic.push(...e.trafficSys.traffic);
       this.pickups.push(...e.landmarks.pickups);
       this.boostRings.push(...e.landmarks.boostRings);
+      if (e.landmarks.turboPads) this.turboPads.push(...e.landmarks.turboPads);
     }
   }
 
